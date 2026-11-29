@@ -35,9 +35,12 @@ Telling the crate's `compile_error!` apart from any other error:
     from `cargo metadata`, and its `level` is `error`. Its primary span is a `compile_error!`
     invocation in a file under the crate's package directory. A direct call reports at its
     invocation span, with no expansion frame. A call inside the crate's own `macro_rules!`
-    reports with an expansion chain that ends at `compile_error!`. Match the span's source
-    text, or the macro name in its expansion chain, against the diagnostics a real rustc
-    emits. Record those from the gated fixture, not from memory.
+    reports with an expansion chain that ends at `compile_error!`. The diagnostic must be
+    the message that a valid call supplied. A malformed call, such as `compile_error!()`
+    with no argument or a non-literal one, also reports at that span, but it is an ordinary
+    error. Match the span's source text, or the macro name in its expansion chain, plus the
+    message, against the diagnostics a real rustc emits. Record those from the gated
+    fixture, not from memory.
   - Every other error-level message is either another qualifying message or rustc's
     `aborting due to ...` summary for the crate's own package. That includes errors from
     dependencies, from build scripts, and from the crate's other targets.
@@ -69,9 +72,11 @@ Carrying a skip to the release:
   six archives and needs the two musl targets, and the crate rules both out. In that case,
   record the skips, then attest and upload nothing. Attest only when the backfill produced
   archives, rather than attesting an empty `archives/*.tgz`.
-- Fail when no target has an archive, counting both the crate's existing release assets and
-  this run's archives, and name the crate. Check this in `publish` and in the dry run. The
-  dry run otherwise treats a skip as a pass and lists it in its log.
+- Fail when no target has an archive, and name the crate. In `publish`, count the crate's
+  existing release assets for that version along with this run's archives, so a skip-only
+  backfill passes. The dry run builds the checked-out commit, which may change the gates,
+  so it requires at least one archive per crate from this run and counts no release
+  assets. The dry run otherwise treats a skip as a pass and lists it in its log.
 - Add a fixture crate, or a gated `compile_error!` in the existing fixture, that rules out
   one target. Then `crabx-test.yml` exercises a real skip and the other targets still build.
   Dispatch it and check the skip.

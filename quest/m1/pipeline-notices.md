@@ -28,8 +28,12 @@ archives that `pipeline-v1.1.0` builds hold only the executables. kixel-ai/swole
 - Add what links in from outside Cargo's graph. Every binary includes Rust's standard library
   (MIT OR Apache-2.0), so add the notices that come with the toolchain that built it. Static musl
   archives also include musl libc (MIT), so add its copyright and permission notice from the
-  zig toolchain that cargo-zigbuild links. GNU builds link glibc dynamically and ship none of it,
-  so they add nothing for glibc.
+  zig toolchain that cargo-zigbuild links. GNU builds load `libc.so` dynamically, but zig
+  statically links glibc's startup objects (`crt1.o`, `crti.o`, and others) and
+  `libc_nonshared.a`. Those files carry an LGPL linking exception that grants unlimited
+  permission to distribute linked programs, so they need no notice. Check that exception on
+  each object zig links for the pinned version, and add a notice for any object it doesn't
+  cover.
 - Take each package's packaged license files: its `license-file` plus root `LICENSE*`,
   `COPYING*`, `NOTICE*`, and `COPYRIGHT*` files. Apache-2.0's NOTICE file must be carried.
   When a package ships none, use the standard text of each license in its SPDX expression,
