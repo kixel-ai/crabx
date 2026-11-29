@@ -346,8 +346,8 @@ def package_notice(package):
         lines.append(f"Authors: {', '.join(package['authors'])}")
     texts = [(title, text(files[title].read_bytes())) for title in sorted(files)]
     # A NOTICE or COPYRIGHT file attributes code but doesn't hold the license it names, and a
-    # directory such as LICENSE-THIRD-PARTY/ holds others' licenses, unless it is REUSE's LICENSES/.
-    own = [title for title in files if title.upper().startswith(LICENSE_TEXTS) and ("/" not in title or title.startswith("LICENSES/"))]
+    # directory named for third parties, such as LICENSE-THIRD-PARTY/, holds others' licenses.
+    own = [title for title in files if title.upper().startswith(LICENSE_TEXTS) and "THIRD" not in title.split("/", 1)[0].upper()]
     if not package.get("license_file") and not own:
         lines.append(f"{package['name']} ships no license text, so each of its licenses' standard texts follows.")
         texts += [(f"{id} (standard text)", spdx(id)) for id in license_ids(package["license"])]
