@@ -18,7 +18,7 @@ CI figures are GitHub-hosted runners' own job and step times; local ones are `fe
 
 Check first:
 
-- Whether a release has run: time `release.yml`'s `check` and `binaries` jobs, which build all six targets twice so crates.io never holds a version whose binaries fail, and measure the archives it shipped against the size above.
+- Whether a release has run: time `release.yml`'s `check` and `binaries` jobs, which build all eight targets twice (`binaries` builds six until crabx pins pipeline v1.1) so crates.io never holds a version whose binaries fail, and measure the archives it shipped against the size above.
 - Whether `check`'s cache still hits: a run whose manifest and lockfile match the last saved key restores it in about 7 s. Each push to `main` that changes the manifest or the lockfile, as Dependabot's Cargo bumps do, runs cold and saves another 506 MB against the repository's 10 GB.
 
 Tried and rejected:
