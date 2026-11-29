@@ -1,11 +1,10 @@
 use std::{
 	borrow::Cow,
 	fmt, iter,
-	sync::{Arc, OnceLock},
+	sync::{Arc, Mutex, OnceLock},
 };
 
-use binstalk_git_repo_api::gh_api_client::{GhApiError, GhReleaseArtifact};
-use binstalk_types::{cargo_toml_binstall::Strategy, crate_info::PkgUrlHint};
+use binstalk_types::cargo_toml_binstall::Strategy;
 use compact_str::{CompactString, ToCompactString};
 use either::Either;
 use itertools::Itertools;
@@ -16,12 +15,13 @@ use url::Url;
 
 use crate::fetchers::{
 	Data, FetchError, InvalidPkgFmtError, RepoInfo, SignaturePolicy, SignatureVerifier, TargetDataErased, common::*,
-	futures_resolver::FuturesResolver,
 };
 
 pub const FETCHER_GH_CRATE_META: &str = "GhCrateMeta";
 
 pub(crate) mod hosting;
+mod probe;
+use probe::{Candidate, Probe};
 
 pub struct GhCrateMeta {
 	client: Client,
@@ -43,32 +43,7 @@ struct Resolved {
 	/// The alias from [`target_arch_aliases`] that `{ target-arch }` was
 	/// rendered as in `url`, if not the architecture's own name.
 	target_arch: Option<&'static str>,
-	/// The default `pkg-url` that `url` was rendered from, see
-	/// [`PkgUrlHint::pkg_url`]. `None` if the crate specified `pkg-url`.
-	default_pkg_url: Option<CompactString>,
-}
-
-/// Write `template` back in the syntax [`Template::parse`] reads.
-fn template_to_string(template: &Template<'_>) -> CompactString {
-	let mut s = CompactString::default();
-	for item in template.items.iter() {
-		match item {
-			leon::Item::Text(text) => {
-				for c in text.chars() {
-					if matches!(c, '\\' | '{' | '}') {
-						s.push('\\');
-					}
-					s.push(c);
-				}
-			}
-			leon::Item::Key(key) => {
-				s.push_str("{ ");
-				s.push_str(key);
-				s.push_str(" }");
-			}
-		}
-	}
-	s
+	response: Mutex<Option<Response>>,
 }
 
 /// Other names commonly used for an architecture in release assets, tried
@@ -132,75 +107,6 @@ fn candidate_urls(
 		.collect()
 }
 
-impl GhCrateMeta {
-	fn launch_baseline_find_tasks(
-		&self,
-		futures_resolver: &FuturesResolver<Resolved, FetchError>,
-		pkg_fmt: PkgFmt,
-		pkg_url: &Template<'_>,
-		repo: Option<&str>,
-		subcrate: Option<&str>,
-	) {
-		// `pkg_url` is one of the defaults unless the crate specified it.
-		let default_pkg_url = self
-			.target_data
-			.meta
-			.pkg_url
-			.is_none()
-			.then(|| template_to_string(pkg_url));
-
-		let urls = candidate_urls(
-			&self.data,
-			&self.target_data.target,
-			&self.target_data.target_related_info,
-			pkg_fmt,
-			pkg_url,
-			repo,
-			subcrate,
-		);
-
-		// go check all potential URLs at once
-		futures_resolver.extend(urls.into_iter().map(move |(url, ext, target_arch)| {
-			let client = self.client.clone();
-			let gh_api_client = self.gh_api_client.clone();
-
-			let repo = repo.map(ToString::to_string);
-			let subcrate = subcrate.map(ToString::to_string);
-			let archive_suffix = ext.map(ToString::to_string);
-			let gh_release_artifact = GhReleaseArtifact::try_extract_from_url(&url);
-			let default_pkg_url = default_pkg_url.clone();
-
-			async move {
-				debug!("Checking for package at: '{url}'");
-
-				let resolved = Resolved {
-					url: url.clone(),
-					pkg_fmt,
-					repo,
-					subcrate,
-					archive_suffix,
-					target_arch,
-					default_pkg_url,
-				};
-
-				// The API rules out missing assets in one call per release. A found one is still
-				// checked without the token, which the download won't carry either, so a private
-				// release reads as missing; a rate-limited or anonymous 401 query leaves it to that check.
-				if let Some(artifact) = gh_release_artifact {
-					match get_gh_release_artifact_url(gh_api_client.clone(), artifact).await {
-						Ok(None) => return Ok(None),
-						Ok(Some(_)) | Err(GhApiError::RateLimit { .. }) => (),
-						Err(GhApiError::Unauthorized) if !token_rejected() => (),
-						Err(err) => return Err(err.into()),
-					}
-				}
-
-				Ok(remote_exists(&client, url).await?.then_some(resolved))
-			}
-		}));
-	}
-}
-
 #[async_trait::async_trait]
 impl super::Fetcher for GhCrateMeta {
 	fn new(
@@ -223,14 +129,14 @@ impl super::Fetcher for GhCrateMeta {
 
 	fn find(self: Arc<Self>) -> JoinHandle<Result<bool, FetchError>> {
 		tokio::spawn(async move {
-			let info = self.data.get_repo_info(&self.gh_api_client).await?;
+			let info = self.data.get_repo_info(&self.client).await?;
 
 			let repo = info.map(|info| &info.repo);
 			let subcrate = info.and_then(|info| info.subcrate.as_deref());
 
 			let mut pkg_fmt = self.target_data.meta.pkg_fmt;
 
-			let (pkg_urls, is_default_pkg_url) = if let Some(pkg_url) = self.target_data.meta.pkg_url.as_deref() {
+			let pkg_urls = if let Some(pkg_url) = self.target_data.meta.pkg_url.as_deref() {
 				let template = Template::parse(pkg_url)?;
 
 				if pkg_fmt.is_none() && !template.has_any_of_keys(&["format", "archive-format", "archive-suffix"]) {
@@ -269,7 +175,7 @@ impl super::Fetcher for GhCrateMeta {
 					);
 				}
 
-				(Either::Left(iter::once(template)), false)
+				Either::Left(iter::once(template))
 			} else if let Some(RepoInfo {
 				repo, repository_host, ..
 			}) = info
@@ -277,16 +183,10 @@ impl super::Fetcher for GhCrateMeta {
 				if let Some(pkg_urls) = repository_host.get_default_pkg_url_template() {
 					let has_subcrate = subcrate.is_some();
 
-					(
-						Either::Right(
-							pkg_urls
-								.map(Template::cast)
-								// If subcrate is Some, then all templates will be included.
-								// Otherwise, only templates without key "subcrate" will be
-								// included.
-								.filter(move |template| has_subcrate || !template.has_key("subcrate")),
-						),
-						true,
+					Either::Right(
+						pkg_urls
+							.map(Template::cast)
+							.filter(move |template| has_subcrate || !template.has_key("subcrate")),
 					)
 				} else {
 					warn!(
@@ -314,62 +214,32 @@ impl super::Fetcher for GhCrateMeta {
 			// Convert Option<Url> to Option<String> to reduce size of future.
 			let repo = repo.map(|u| u.as_str().trim_end_matches('/'));
 
-			// Use reference to self to fix error of closure
-			// launch_baseline_find_tasks which moves `this`
-			let this = &self;
-
 			let pkg_fmts = if let Some(pkg_fmt) = pkg_fmt {
 				Either::Left(iter::once(pkg_fmt))
 			} else {
 				Either::Right(PkgFmt::iter())
 			};
 
-			// Try how a previous version was found first: it is one template
-			// instead of all of them, times every pkg-fmt.
-			//
-			// Only a hint that is still one of the default templates is used,
-			// and only if it agrees with the crate's pkg-fmt, if any.
-			if is_default_pkg_url
-				&& let Some(PkgUrlHint {
-					pkg_url: hint_pkg_url,
-					pkg_fmt: hint_pkg_fmt,
-					..
-				}) = self.data.pkg_url_hint(&self.target_data.target)
-				&& pkg_fmt.is_none_or(|pkg_fmt| pkg_fmt == *hint_pkg_fmt)
-			{
-				if let Some(pkg_url) = pkg_urls
-					.clone()
-					.find(|pkg_url| template_to_string(pkg_url) == *hint_pkg_url)
-				{
-					let resolver = FuturesResolver::default();
-					this.launch_baseline_find_tasks(&resolver, *hint_pkg_fmt, &pkg_url, repo, subcrate);
-
-					if let Some(resolved) = resolver.resolve().await? {
-						debug!(?resolved, "Found package with the pkg-url of the last install");
-						self.resolution
-							.set(resolved)
-							.expect("find() should be only called once");
-						return Ok(true);
-					}
-				}
-
-				debug!("pkg-url {hint_pkg_url} of the last install did not match, trying all default pkg-url");
-			}
-
-			let resolver = FuturesResolver::default();
-
-			// Iterate over pkg_urls first to avoid String::clone.
+			let mut candidates = Vec::new();
 			for pkg_url in pkg_urls {
-				//             Clone iter pkg_fmts to ensure all pkg_fmts is
-				//             iterated over for each pkg_url, which is
-				//             basically cartesian product.
-				//             |
 				for pkg_fmt in pkg_fmts.clone() {
-					this.launch_baseline_find_tasks(&resolver, pkg_fmt, &pkg_url, repo, subcrate);
+					candidates.extend(
+						candidate_urls(
+							&self.data,
+							&self.target_data.target,
+							&self.target_data.target_related_info,
+							pkg_fmt,
+							&pkg_url,
+							repo,
+							subcrate,
+						)
+						.into_iter()
+						.map(|(url, suffix, arch)| Candidate::new(url, pkg_fmt, suffix, arch)),
+					);
 				}
 			}
-
-			if let Some(resolved) = resolver.resolve().await? {
+			let probe = Probe::new(self.clone(), candidates, repo, subcrate);
+			if let Some(resolved) = probe.resolve().await? {
 				debug!(?resolved, "Winning URL found!");
 				self.resolution
 					.set(resolved)
@@ -427,9 +297,15 @@ impl super::Fetcher for GhCrateMeta {
 			inner: verifier.data_verifier()?,
 			digest: sha2::Sha256::new(),
 		};
+		let response = resolved
+			.response
+			.lock()
+			.unwrap()
+			.take()
+			.expect("download is called once");
 		download_to(
-			&self.client,
-			resolved.url.clone(),
+			response,
+			&resolved.url,
 			archive,
 			&mut data_verifier,
 			crate::archive::Limits::RELEASE.archive,
@@ -477,15 +353,6 @@ impl super::Fetcher for GhCrateMeta {
 
 	fn resolved_target_arch(&self) -> Option<&str> {
 		self.resolution.get()?.target_arch
-	}
-
-	fn pkg_url_hint(&self) -> Option<PkgUrlHint> {
-		let resolved = self.resolution.get()?;
-		Some(PkgUrlHint {
-			name: self.data.name.clone(),
-			pkg_url: resolved.default_pkg_url.clone()?,
-			pkg_fmt: resolved.pkg_fmt,
-		})
 	}
 
 	fn source_name(&self) -> CompactString {
