@@ -723,13 +723,19 @@ pkg-fmt = "bin"
 pkg-url = "http://{address}/{{ target }}"
 "#
 				);
-				for suffix in [None, Some(".tgz"), Some("")] {
-					let toml = match suffix {
+				for (url, malformed) in [
+					(None, false),
+					(Some("{ bin }.tgz"), false),
+					(Some("{ target-lib }.tgz"), true),
+					(Some("{ target-lib }"), true),
+					(Some("{ bin }/{ target-lib }.tgz"), true),
+				] {
+					let toml = match url {
 						None => manifest.clone(),
-						Some(suffix) => format!(
+						Some(url) => format!(
 							r#"{manifest}
 [package.metadata.binstall.overrides.{gnu}]
-pkg-url = "http://{address}/{{ target-lib }}{suffix}"
+pkg-url = "http://{address}/{url}"
 "#
 						),
 					};
@@ -755,7 +761,7 @@ pkg-url = "http://{address}/{{ target-lib }}{suffix}"
 					let result =
 						fetch_package(stage.path(), &package, false, client.clone(), gh.clone(), &redirects).await;
 					let installed = stage.path().join("bin/fixture");
-					if suffix.is_some() {
+					if malformed {
 						let error = match result {
 							Err(error) => format!("{error:#}"),
 							Ok(_) => panic!("malformed GNU pkg-url did not stop discovery"),
@@ -774,7 +780,7 @@ pkg-url = "http://{address}/{{ target-lib }}{suffix}"
 				() = install => (),
 				() = server => unreachable!(),
 			}
-			assert_eq!(requests.get(), 1);
+			assert_eq!(requests.get(), 2);
 		});
 	}
 

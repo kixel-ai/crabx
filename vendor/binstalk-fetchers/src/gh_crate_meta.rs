@@ -93,13 +93,20 @@ fn candidate_urls<'a>(
 		Either::Right(iter::once(None))
 	};
 
-	target_arches.cartesian_product(exts).map(move |(target_arch, ext)| {
-		let mut ctx =
-			Context::from_data_with_repo(data, &target.target, &target.target_related_info, ext, repo, subcrate);
-		ctx.target_arch = target_arch;
-		let url = ctx.render_url_with(pkg_url)?;
-		Ok(Candidate::new(url, pkg_fmt, ext, target_arch))
-	})
+	let per_bin = pkg_url.has_key("bin");
+	target_arches
+		.cartesian_product(exts)
+		.filter_map(move |(target_arch, ext)| {
+			let mut ctx =
+				Context::from_data_with_repo(data, &target.target, &target.target_related_info, ext, repo, subcrate);
+			ctx.target_arch = target_arch;
+			match ctx.render_pkg_url(pkg_url) {
+				// crabx installs a single archive, so only validate per-binary URLs.
+				Ok(_) if per_bin => None,
+				Ok(url) => Some(Ok(Candidate::new(url, pkg_fmt, ext, target_arch))),
+				Err(err) => Some(Err(err)),
+			}
+		})
 }
 
 #[async_trait::async_trait]
@@ -160,7 +167,7 @@ impl super::Fetcher for GhCrateMeta {
 							repo,
 							subcrate,
 						);
-						ctx.render_url_with(&template).map_err(invalid_pkg_url)?;
+						ctx.render_pkg_url(&template).map_err(invalid_pkg_url)?;
 						return Err(InvalidPkgFmtError {
 							crate_name: crate_name.clone(),
 							version: version.clone(),
@@ -421,6 +428,9 @@ struct Context<'c> {
 	/// Url of the file being downloaded (only for signing.file)
 	url: Option<&'c Url>,
 
+	/// Supply a dummy `bin` only while validating package URLs.
+	validate_pkg_url: bool,
+
 	/// Replaces `target-arch` from `target_related_info`.
 	target_arch: Option<&'c str>,
 
@@ -463,6 +473,8 @@ impl leon::Values for Context<'_> {
 
 			"url" => self.url.map(|url| Cow::Borrowed(url.as_str())),
 
+			"bin" if self.validate_pkg_url => Some(Cow::Borrowed("binary")),
+
 			"target-arch" if self.target_arch.is_some() => self.target_arch.map(Cow::Borrowed),
 
 			key => self.target_related_info.get_value(key),
@@ -501,6 +513,7 @@ impl<'c> Context<'c> {
 			binary_ext: if target.contains("windows") { ".exe" } else { "" },
 			subcrate,
 			url: None,
+			validate_pkg_url: false,
 			target_arch: None,
 
 			target_related_info,
@@ -510,6 +523,11 @@ impl<'c> Context<'c> {
 	fn with_url(&mut self, url: &'c Url) -> &mut Self {
 		self.url = Some(url);
 		self
+	}
+
+	fn render_pkg_url(mut self, template: &Template<'_>) -> Result<Url, FetchError> {
+		self.validate_pkg_url = true;
+		self.render_url_with(template)
 	}
 
 	fn render_url_with(&self, template: &Template<'_>) -> Result<Url, FetchError> {

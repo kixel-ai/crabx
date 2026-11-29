@@ -84,7 +84,8 @@ retain their spelling.
 crabx uses binstalk's release discovery, archive layouts, and signature verification.
 It never installs into `~/.cargo/bin`. A release with no usable prebuilt binary for this
 platform compiles with `cargo install --locked` into crabx's cache instead, saying so on
-stderr; `--build` compiles even when one exists. Trust failures never fall back to compiling.
+stderr. An invalid `pkg-url` stops release discovery. Pass `--build` to compile explicitly.
+Trust failures never fall back to compiling.
 Cargo runs from the filesystem root, not the current directory, which may be an
 untrusted checkout, with `CARGO`, `CARGO_HOME`, `CARGO_TARGET_DIR` (or
 `CARGO_BUILD_TARGET_DIR`), and `PATH` resolved
