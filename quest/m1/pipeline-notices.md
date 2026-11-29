@@ -25,6 +25,11 @@ archives that `pipeline-v1.1.0` builds hold only the executables. kixel-ai/swole
   follow normal dependencies only. Build dependencies, proc-macros, and dev-dependencies don't
   link, so leave them out. A `-sys` crate's bundled native library ships under its own
   package's license files, which this collects.
+- Add what links in from outside Cargo's graph. Every binary includes Rust's standard library
+  (MIT OR Apache-2.0), so add the notices that come with the toolchain that built it. Static musl
+  archives also include musl libc (MIT), so add its copyright and permission notice from the
+  zig toolchain that cargo-zigbuild links. GNU builds link glibc dynamically and ship none of it,
+  so they add nothing for glibc.
 - Take each package's packaged license files: its `license-file` plus root `LICENSE*`,
   `COPYING*`, `NOTICE*`, and `COPYRIGHT*` files. Apache-2.0's NOTICE file must be carried.
   When a package ships none, use the standard text of each license in its SPDX expression,
@@ -39,6 +44,10 @@ archives that `pipeline-v1.1.0` builds hold only the executables. kixel-ai/swole
 - Archive the file in the archive's root directory beside the binaries, under one fixed name
   (e.g. `THIRD-PARTY-NOTICES.txt`). The binstall layout and crabx's binary lookup ignore
   extra files; check that `crabx`'s extraction still finds each binary.
+- crabx's own `release.py` `extract` refuses any archive file except the crabx binary. That
+  would break the nightly `pack` job and npm publishing. Accept exactly the named notices file
+  beside the binary. Keep accepting binary-only archives, since older releases are
+  binary-only. Copy the notices file into each platform npm package when the archive has one.
 - Tests: local tests run against recorded `cargo metadata` output. Cover a
   target-gated dependency on one target and not another, a feature-gated dependency, a skipped
   build-dependency or proc-macro, the fallback text, and the missing-license failure.

@@ -32,9 +32,12 @@ Telling the crate's `compile_error!` apart from any other error:
 - Skip the target only when all of these hold:
   - Cargo's `build-finished` reports failure.
   - At least one `compiler-message` qualifies. Its `package_id` is the crate's own package,
-    from `cargo metadata`. Its `level` is `error`. Its primary span's expansion chain ends at
-    the `compile_error!` macro (`macro_decl_name` `compile_error!`). That span's file lies
-    under the crate's package directory.
+    from `cargo metadata`, and its `level` is `error`. Its primary span is a `compile_error!`
+    invocation in a file under the crate's package directory. A direct call reports at its
+    invocation span, with no expansion frame. A call inside the crate's own `macro_rules!`
+    reports with an expansion chain that ends at `compile_error!`. Match the span's source
+    text, or the macro name in its expansion chain, against the diagnostics a real rustc
+    emits. Record those from the gated fixture, not from memory.
   - Every other error-level message is either another qualifying message or rustc's
     `aborting due to ...` summary for the crate's own package. That includes errors from
     dependencies, from build scripts, and from the crate's other targets.
@@ -55,14 +58,20 @@ Carrying a skip to the release:
   `inventory` and `collect` accept exactly one of the two for each target. A skip
   artifact only removes a target, so a build job that forges one withholds that target's
   archive and gains nothing else.
-- The publish job writes the skipped targets and their messages into the release body,
-  in a marked section that `pipeline.py` alone owns. It keeps that section when it backfills
-  other targets. `discover` reads the section, and doesn't plan a target the release lists
-  as skipped. A crate that drops its `compile_error!` in a later version gets that version's
-  targets built, because each version has its own release.
-- Fail when every target is skipped, in `publish` and in the dry run's planning of the
-  build results, and name the crate. The dry run otherwise treats a skip as a pass and
-  lists it in its log.
+- The publish job writes the skipped targets and their messages into the release body, in
+  a marked section that `pipeline.py` alone owns. Key each record by crate, version, and
+  target: several workspace crates at one version and commit can share a bare `vVERSION`
+  release. Update only the current crate's records, and keep the rest of the body and
+  other crates' records. `discover` reads the section, and doesn't plan a target that the
+  release lists as skipped for that crate. A crate that drops its `compile_error!` in a later
+  version gets that version's targets built, because each version has its own release.
+- A backfill can produce only skips. For example, a release built before musl support has
+  six archives and needs the two musl targets, and the crate rules both out. In that case,
+  record the skips, then attest and upload nothing. Attest only when the backfill produced
+  archives, rather than attesting an empty `archives/*.tgz`.
+- Fail when no target has an archive, counting both the crate's existing release assets and
+  this run's archives, and name the crate. Check this in `publish` and in the dry run. The
+  dry run otherwise treats a skip as a pass and lists it in its log.
 - Add a fixture crate, or a gated `compile_error!` in the existing fixture, that rules out
   one target. Then `crabx-test.yml` exercises a real skip and the other targets still build.
   Dispatch it and check the skip.
