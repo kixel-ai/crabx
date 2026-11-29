@@ -36,9 +36,9 @@ Telling the crate's `compile_error!` apart from any other error:
     invocation in a file under the crate's package directory. A direct call reports at its
     invocation span, with no expansion frame. A call inside the crate's own `macro_rules!`
     reports with an expansion chain that ends at `compile_error!`. The diagnostic must be
-    the message that a valid call supplied. A malformed call, such as `compile_error!()`
-    with no argument or a non-literal one, also reports at that span, but it is an ordinary
-    error. Match the span's source text, or the macro name in its expansion chain, plus the
+    the message that a valid call supplied. Rustc expands the argument first, so
+    `compile_error!(concat!(...))` is valid. A malformed call also reports at that span but
+    is an ordinary error: no argument, or one that doesn't expand to a string literal. Match the span's source text, or the macro name in its expansion chain, plus the
     message, against the diagnostics a real rustc emits. Record those from the gated
     fixture, not from memory.
   - Every other error-level message is either another qualifying message or rustc's
@@ -51,7 +51,7 @@ Telling the crate's `compile_error!` apart from any other error:
   itself, doesn't qualify. That is the dependency failing, not the crate ruling the target
   out.
 - Cover the classifier with recorded JSON streams. Include a qualifying stream, a
-  dependency's `compile_error!`, a malformed `compile_error!()`,
+  dependency's `compile_error!`, a malformed `compile_error!()`, a `concat!` argument (a skip),
   the crate's `compile_error!` alongside a type error, a
   failed build script, a linker failure, and a malformed or truncated stream.
 
