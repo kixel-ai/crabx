@@ -38,15 +38,15 @@ when [crabx PR 81](https://github.com/kixel-ai/crabx/pull/81) changed
 1. List non-bot PRs into `main` by GitHub's `merged_at`, including both
    endpoints. There are 35 before applying the exclusions below. For example,
    [crabx PR 72](https://github.com/kixel-ai/crabx/pull/72) records zero local reviewers.
-   Check the actual review runs at both boundaries. Two non-bot PRs were open
-   at the pin bump, [PR 76](https://github.com/kixel-ai/crabx/pull/76) and
-   [PR 80](https://github.com/kixel-ai/crabx/pull/80). Also inspect non-bot
-   PRs opened after the bump and before the reviewer hosts were confirmed on
-   v0.31.1 (`quest --version` returned `ef75749` on all five by
-   `2026-11-29T17:18:18Z`). For PRs spanning
-   or opened during that transition, trace any flat-policy reviews through to
-   the merged diff and apply step 2. Track open PRs with such reviews until
-   merge or closure.
+   Two non-bot PRs were open at the pin bump, [PR 76](https://github.com/kixel-ai/crabx/pull/76)
+   and [PR 80](https://github.com/kixel-ai/crabx/pull/80). Inspect their review
+   histories and those of subsequent non-bot PRs through the audit date.
+   Classify boundary and later runs by the Quest version that actually ran
+   them. A dev shell on an older branch can still use the flat policy after
+   the host upgrades. Include any PR with a recorded flat-policy run, even if
+   it opened after the bump. Where the version is unclear, check the run's
+   environment and seat evidence before excluding it. Track open PRs with
+   in-scope runs through merge or closure and assess the final diff in step 2.
 2. For each enumerated PR, apply `v0.30.0`'s risk rules to its merged diff
    (including the rule that any change adding or editing lines under `quest/`
    is at least `medium`, even if historically classified `low` before
