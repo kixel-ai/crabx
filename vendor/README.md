@@ -26,6 +26,9 @@ Local changes:
   `{name}-v{version}` and `{name}-{version}` tags; crabx tests execution and trust offline.
 - Fail discovery with a candidate's error when no candidate succeeds, instead of reporting
   a miss, and probe URLs so only a 404, 410, or 403 without rate-limit headers is a miss, so a failed lookup never falls through to a less preferred name or target. Label GitHub API errors as such, not as template errors.
+- Fail discovery when the crate's own `pkg-url` cannot render, including per-target
+  overrides. Unrenderable built-in templates still count as misses. Validate URLs with
+  `{ bin }`, then skip discovery of those assets because they use one archive per binary.
 - Drop private-repository support: no repository-privacy query, no download with the
   GitHub token, and a release asset the API finds is confirmed with a public GET.
   Discover public GitHub releases with git refs and web asset lists shared across the
