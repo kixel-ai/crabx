@@ -4,10 +4,7 @@ use std::{borrow::Cow, sync::Arc};
 
 use binstalk_downloader::{download::DownloadError, remote::Error as RemoteError};
 use binstalk_git_repo_api::gh_api_client::GhApiError;
-use binstalk_types::{
-	cargo_toml_binstall::{SigningAlgorithm, Strategy},
-	crate_info::PkgUrlHint,
-};
+use binstalk_types::cargo_toml_binstall::{SigningAlgorithm, Strategy};
 use thiserror::Error as ThisError;
 use tokio::{sync::OnceCell, task::JoinError};
 pub use url::ParseError as UrlParseError;
@@ -19,13 +16,15 @@ mod quickinstall;
 pub use quickinstall::*;
 
 mod common;
-pub use common::token_rejected;
 use common::*;
 
 mod signing;
 use signing::*;
 
 mod futures_resolver;
+
+mod fetch_context;
+pub use fetch_context::FetchContext;
 
 use gh_crate_meta::hosting::RepositoryHost;
 
@@ -55,6 +54,9 @@ pub enum FetchError {
 
 	#[error("GitHub API request failed: {0}")]
 	GhApi(#[from] GhApiError),
+
+	#[error("{}", crate::network::REJECTED_TOKEN)]
+	RejectedToken,
 
 	#[error(transparent)]
 	InvalidPkgFmt(Box<InvalidPkgFmtError>),
@@ -160,12 +162,6 @@ pub trait Fetcher: Send + Sync {
 	fn resolved_target_arch(&self) -> Option<&str> {
 		None
 	}
-
-	/// How [`Fetcher::find`] found the package, worth trying first next time,
-	/// see [`Data::with_pkg_url_hint`].
-	fn pkg_url_hint(&self) -> Option<PkgUrlHint> {
-		None
-	}
 }
 
 /// [`leon::Values`] that gives `target-arch` from
@@ -212,82 +208,34 @@ pub struct Data {
 	version: CompactString,
 	repo: Option<String>,
 	repo_info: OnceCell<Option<RepoInfo>>,
-	/// The target the hint was found for, and the hint.
-	pkg_url_hint: Option<(CompactString, PkgUrlHint)>,
+	context: Arc<FetchContext>,
 }
 
 impl Data {
-	pub fn new(name: CompactString, version: CompactString, repo: Option<String>) -> Self {
+	pub fn new(name: CompactString, version: CompactString, repo: Option<String>, context: Arc<FetchContext>) -> Self {
 		Self {
 			name,
 			version,
 			repo,
 			repo_info: OnceCell::new(),
-			pkg_url_hint: None,
+			context,
 		}
-	}
-
-	/// Have fetchers try how a previous version was found on `target` first,
-	/// before probing everything else.
-	///
-	/// It is ignored unless it was found with this [`Data`]'s name.
-	pub fn with_pkg_url_hint(mut self, target: CompactString, hint: PkgUrlHint) -> Self {
-		if hint.name == self.name {
-			self.pkg_url_hint = Some((target, hint));
-		}
-		self
-	}
-
-	fn pkg_url_hint(&self, target: &str) -> Option<&PkgUrlHint> {
-		self.pkg_url_hint
-			.as_ref()
-			.filter(|(hint_target, _)| hint_target == target)
-			.map(|(_, hint)| hint)
 	}
 
 	#[instrument(skip(client))]
-	async fn get_repo_info(&self, client: &GhApiClient) -> Result<Option<&RepoInfo>, FetchError> {
-		async fn get_repo_info_inner(repo: &str, client: &GhApiClient) -> Result<RepoInfo, FetchError> {
-			let repo = Url::parse(repo)?;
-			let mut repo = client
-				.remote_client()
-				.get_redirected_final_url(repo.clone())
-				.await
-				.unwrap_or(repo);
-			let repository_host = RepositoryHost::guess_git_hosting_services(&repo);
-
-			let subcrate = RepoInfo::detect_subcrate(&mut repo, repository_host);
-
-			if let Some(repo) = repo.as_str().strip_suffix(".git").and_then(|s| Url::parse(s).ok())
-				&& let Ok(repo) = client.remote_client().get_redirected_final_url(repo).await
-			{
-				return Ok(RepoInfo {
-					subcrate,
-					repository_host: RepositoryHost::guess_git_hosting_services(&repo),
-					repo,
-				});
-			}
-
-			Ok(RepoInfo {
-				subcrate,
-				repo,
-				repository_host,
-			})
-		}
-
+	async fn get_repo_info(&self, client: &Client) -> Result<Option<&RepoInfo>, FetchError> {
 		self.repo_info
-			.get_or_try_init(move || {
-				Box::pin(async move {
-					let Some(repo) = self.repo.as_deref() else {
-						return Ok(None);
-					};
-
-					let repo_info = get_repo_info_inner(repo, client).await?;
-
-					debug!("Resolved repo_info = {repo_info:#?}");
-
-					Ok(Some(repo_info))
-				})
+			.get_or_try_init(|| async {
+				let Some(repo) = self.repo.as_deref() else {
+					return Ok(None);
+				};
+				let (repo, subcrate) = RepoInfo::split_subcrate(repo);
+				let cell = self.context.repo_info(&repo);
+				let info = cell.get_or_try_init(|| RepoInfo::get(&repo, client)).await?;
+				Ok(Some(RepoInfo {
+					subcrate: subcrate.or_else(|| info.subcrate.clone()),
+					..info.clone()
+				}))
 			})
 			.await
 			.map(Option::as_ref)
@@ -295,6 +243,53 @@ impl Data {
 }
 
 impl RepoInfo {
+	/// Resolve a repository with the public web client.
+	async fn get(repo: &str, client: &Client) -> Result<Self, FetchError> {
+		let mut repo = Url::parse(repo)?;
+		if repo.domain() == Some("github.com")
+			&& let Some(name) = repo
+				.path_segments()
+				.and_then(|mut segments| segments.next_back())
+				.and_then(|name| name.strip_suffix(".git"))
+				.map(CompactString::from)
+			&& let Ok(mut path) = repo.path_segments_mut()
+		{
+			path.pop().push(&name);
+		}
+		let get_after_404 = repo.domain() != Some("github.com");
+		let mut repo = client
+			.get_redirected_final_url(repo.clone(), get_after_404)
+			.await
+			.unwrap_or(repo);
+		let repository_host = RepositoryHost::guess_git_hosting_services(&repo);
+		let subcrate = Self::detect_subcrate(&mut repo, repository_host);
+		if let Some(repo) = repo.as_str().strip_suffix(".git").and_then(|s| Url::parse(s).ok())
+			&& let Ok(repo) = client.get_redirected_final_url(repo, get_after_404).await
+		{
+			return Ok(Self {
+				subcrate,
+				repository_host: RepositoryHost::guess_git_hosting_services(&repo),
+				repo,
+			});
+		}
+		Ok(Self {
+			repo,
+			repository_host,
+			subcrate,
+		})
+	}
+
+	/// Split a known subcrate before caching its repository.
+	fn split_subcrate(repo: &str) -> (Cow<'_, str>, Option<CompactString>) {
+		if let Ok(mut url) = Url::parse(repo) {
+			let host = RepositoryHost::guess_git_hosting_services(&url);
+			if let Some(subcrate) = Self::detect_subcrate(&mut url, host) {
+				return (Cow::Owned(url.into()), Some(subcrate));
+			}
+		}
+		(Cow::Borrowed(repo), None)
+	}
+
 	/// If `repo` contains a subcrate, then extracts and returns it.
 	/// It will also remove that subcrate path from `repo` to match
 	/// `scheme:/{repo_owner}/{repo_name}`

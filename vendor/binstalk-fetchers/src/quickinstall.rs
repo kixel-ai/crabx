@@ -47,7 +47,7 @@ async fn get_quickinstall_supported_targets(client: &Client) -> Result<&'static 
 
 pub struct QuickInstall {
 	client: Client,
-	gh_api_client: GhApiClient,
+	response: Mutex<Option<Response>>,
 	is_supported_v: OnceCell<bool>,
 
 	data: Arc<Data>,
@@ -167,7 +167,7 @@ impl QuickInstall {
 impl super::Fetcher for QuickInstall {
 	fn new(
 		client: Client,
-		gh_api_client: GhApiClient,
+		_gh_api_client: GhApiClient,
 		data: Arc<Data>,
 		target_data: Arc<TargetDataErased>,
 		signature_policy: SignaturePolicy,
@@ -183,7 +183,7 @@ impl super::Fetcher for QuickInstall {
 		Arc::new(Self {
 			client,
 			data,
-			gh_api_client,
+			response: Mutex::new(None),
 			is_supported_v: OnceCell::new(),
 
 			package_url: Url::parse(&url).expect("package_url is pre-generated and should never be invalid url"),
@@ -207,12 +207,10 @@ impl super::Fetcher for QuickInstall {
 
 			let download_signature_task = self.clone().download_signature();
 
-			let is_found = does_url_exist(self.client.clone(), self.gh_api_client.clone(), &self.package_url).await?;
-
-			if !is_found {
+			let Some(response) = get_if_exists(&self.client, &self.package_url).await? else {
 				self.set_status(Status::NotFound);
 				return Ok(false);
-			}
+			};
 
 			if self
 				.signature_verifier
@@ -222,6 +220,7 @@ impl super::Fetcher for QuickInstall {
 				panic!("<QuickInstall as Fetcher>::find is run twice");
 			}
 
+			*self.response.lock().unwrap() = Some(response);
 			self.set_status(Status::Found);
 			Ok(true)
 		})
@@ -257,9 +256,10 @@ by rust officially."#,
 
 		debug!(url=%self.package_url, "Downloading package");
 		let mut data_verifier = verifier.data_verifier()?;
+		let response = self.response.lock().unwrap().take().expect("download is called once");
 		download_to(
-			&self.client,
-			self.package_url.clone(),
+			response,
+			&self.package_url,
 			archive,
 			data_verifier.as_mut(),
 			crate::archive::Limits::RELEASE.archive,
