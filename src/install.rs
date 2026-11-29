@@ -151,18 +151,8 @@ async fn fetch(
 		meta,
 		bins: binaries,
 	};
-	// The tag and asset listings are GitHub endpoints. Keep their requests on their own
-	// origin even when a crate supplies the repository.
-	let github = network::client_builder().redirect(reqwest::redirect::Policy::custom(|attempt| {
-		let previous = attempt.previous();
-		if previous.len() > 10 || previous[0].origin() != attempt.url().origin() {
-			attempt.error("GitHub discovery redirected outside its origin or too many times")
-		} else {
-			attempt.follow()
-		}
-	}));
 	let gh = GhApiClient::new(
-		remote::Client::from_builder(github, 1000.try_into()?, 100.try_into()?)?,
+		network::github_discovery_client()?,
 		network::github_token()?.map(|token| token.into_boxed_str().into()),
 	);
 	// An authenticated fallback uses the same REST quota as attestation checks.

@@ -259,6 +259,7 @@ by rust officially."#,
 		let response = self.response.lock().unwrap().take().expect("download is called once");
 		download_to(
 			response,
+			&self.package_url,
 			archive,
 			data_verifier.as_mut(),
 			crate::archive::Limits::RELEASE.archive,

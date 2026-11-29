@@ -3,6 +3,7 @@
 use std::{
 	collections::{BTreeSet, HashSet},
 	sync::{Arc, Mutex},
+	time::Duration,
 };
 
 use binstalk_git_repo_api::{
@@ -10,9 +11,14 @@ use binstalk_git_repo_api::{
 	git_refs::{self, ReleaseTag},
 };
 use itertools::Itertools;
+use tokio::time::{Instant, timeout_at};
 
 use super::{GhCrateMeta, Resolved};
 use crate::fetchers::{FetchError, common::*, futures_resolver::FuturesResolver};
+
+// Give each optional metadata stage part of the discovery window so a stalled
+// git or web endpoint leaves time to request the asset itself.
+const METADATA_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A rendered package URL and the values needed to find its signature and binaries.
 #[derive(Debug)]
@@ -97,17 +103,18 @@ impl Probe {
 		if self.candidates.len() == 1 {
 			return self.shared.check(self.candidates.pop().unwrap()).await;
 		}
-		if let Some(resolved) = self.check_on_web().await? {
-			return Ok(Some(resolved));
+		let listed = self.take_listed_on_web().await;
+		let listed_result = self.shared.check_all(listed).await;
+		if listed_result.as_ref().is_ok_and(Option::is_some) {
+			return listed_result;
 		}
 		self.filter_with_api().await?;
 
-		let resolver = FuturesResolver::default();
-		resolver.extend(self.candidates.into_iter().map(|candidate| {
-			let shared = self.shared.clone();
-			async move { shared.check(candidate).await }
-		}));
-		resolver.resolve().await
+		match (listed_result, self.shared.check_all(self.candidates).await) {
+			(_, found @ Ok(Some(_))) => found,
+			(failed @ Err(_), _) => failed,
+			(_, remaining) => remaining,
+		}
 	}
 
 	/// Learn every candidate tag in a repository with one git request.
@@ -122,16 +129,26 @@ impl Probe {
 			.into_grouping_map()
 			.collect::<BTreeSet<_>>();
 		let mut missing = HashSet::new();
+		let deadline = Instant::now() + METADATA_TIMEOUT;
 		for (repo, tags) in repos {
 			let known = fetcher.data.context.repo_tags(repo);
 			let mut known = known.lock().await;
 			let unasked = known.unasked(tags.iter().copied());
 			if tags.len() > 1 && !unasked.is_empty() {
-				let listed = git_refs::list_tags(fetcher.gh_api_client.remote_client(), repo, unasked, None).await;
+				let listed = timeout_at(
+					deadline,
+					git_refs::list_tags(fetcher.gh_api_client.remote_client(), repo, unasked, None),
+				)
+				.await;
 				known.add(
 					listed
-						.inspect_err(|err| debug!("Failed to list the release tags of {repo}: {err}"))
-						.ok(),
+						.inspect_err(|err| debug!("Tag lookup for {repo} timed out: {err}"))
+						.ok()
+						.and_then(|result| {
+							result
+								.inspect_err(|err| debug!("Failed to list the release tags of {repo}: {err}"))
+								.ok()
+						}),
 				);
 			}
 			missing.extend(
@@ -148,11 +165,13 @@ impl Probe {
 		});
 	}
 
-	/// Verify listed assets by fetching their original public URL. Keep candidates
-	/// whose page could not be read for direct checks or authenticated API lookup.
-	async fn check_on_web(&mut self) -> Result<Option<Resolved>, FetchError> {
+	/// Set aside listed candidates to check first. Keep candidates whose page
+	/// could not be read for direct checks or authenticated API lookup.
+	async fn take_listed_on_web(&mut self) -> Vec<Candidate> {
 		let mut unknown = Vec::new();
+		let mut listed = Vec::new();
 		let fetcher = &self.shared.fetcher;
+		let deadline = Instant::now() + METADATA_TIMEOUT;
 		while let Some(release) = self
 			.candidates
 			.iter()
@@ -172,23 +191,29 @@ impl Probe {
 				.map(|candidate| candidate.gh_artifact.as_ref().unwrap().artifact_name.as_str());
 			let page = fetcher.data.context.release_assets_page(&release);
 			let page = page
-				.get_or_init(|| ReleaseAssetsPage::fetch(fetcher.gh_api_client.remote_client(), &release))
+				.get_or_init(|| async {
+					timeout_at(
+						deadline,
+						ReleaseAssetsPage::fetch(fetcher.gh_api_client.remote_client(), &release),
+					)
+					.await
+					.inspect_err(|err| debug!("Web asset listing for {release:?} timed out: {err}"))
+					.ok()
+				})
 				.await;
-			match page.lists(names) {
-				ReleaseAssets::NotFound | ReleaseAssets::NoAssets => (),
-				ReleaseAssets::Listed(listed) => {
-					let candidates = of_release.into_iter().enumerate().filter(|(i, _)| listed.contains(i));
-					for (_, candidate) in candidates {
-						if let Some(resolved) = self.shared.check(candidate).await? {
-							return Ok(Some(resolved));
-						}
-					}
-				}
-				ReleaseAssets::Unknown => unknown.extend(of_release),
+			match page.as_ref().map(|page| page.lists(names)) {
+				Some(ReleaseAssets::NotFound | ReleaseAssets::NoAssets) => (),
+				Some(ReleaseAssets::Listed(indices)) => listed.extend(
+					of_release
+						.into_iter()
+						.enumerate()
+						.filter_map(|(i, candidate)| indices.contains(&i).then_some(candidate)),
+				),
+				Some(ReleaseAssets::Unknown) | None => unknown.extend(of_release),
 			}
 		}
 		self.candidates.append(&mut unknown);
-		Ok(None)
+		listed
 	}
 
 	/// Use the API only for authenticated discovery when the web listing is
@@ -221,6 +246,15 @@ impl Probe {
 }
 
 impl Shared {
+	async fn check_all(self: &Arc<Self>, candidates: Vec<Candidate>) -> Result<Option<Resolved>, FetchError> {
+		let resolver = FuturesResolver::default();
+		resolver.extend(candidates.into_iter().map(|candidate| {
+			let shared = self.clone();
+			async move { shared.check(candidate).await }
+		}));
+		resolver.resolve().await
+	}
+
 	async fn check(&self, candidate: Candidate) -> Result<Option<Resolved>, FetchError> {
 		debug!("Checking for package at: '{}'", candidate.url);
 		let Some(response) = get_if_exists(&self.fetcher.client, &candidate.url).await? else {

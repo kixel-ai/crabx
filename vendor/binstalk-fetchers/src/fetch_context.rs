@@ -31,7 +31,7 @@ pub struct FetchContext {
 	///
 	/// Locked while the git server is asked, so a tag is asked once.
 	repo_tags: Cells<Url, Mutex<Tags>>,
-	release_assets_pages: Cells<GhRelease, OnceCell<ReleaseAssetsPage>>,
+	release_assets_pages: Cells<GhRelease, OnceCell<Option<ReleaseAssetsPage>>>,
 	release_artifacts: Cells<GhRelease, OnceCell<Option<ReleaseArtifacts>>>,
 }
 
@@ -53,7 +53,7 @@ impl FetchContext {
 	}
 
 	/// Where github.com's asset list of `release` is kept.
-	pub(super) fn release_assets_page(&self, release: &GhRelease) -> Arc<OnceCell<ReleaseAssetsPage>> {
+	pub(super) fn release_assets_page(&self, release: &GhRelease) -> Arc<OnceCell<Option<ReleaseAssetsPage>>> {
 		self.release_assets_pages.get(release)
 	}
 

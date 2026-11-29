@@ -91,6 +91,9 @@ mod tests {
 			resolver.push(async { Ok(None) });
 			resolver.push(async { Err("candidate failed") });
 			assert_eq!(resolver.resolve().await, Err("candidate failed"));
+			let resolver = FuturesResolver::<u8, &str>::default();
+			resolver.push(async { Ok(None) });
+			assert_eq!(resolver.resolve().await, Ok(None));
 		});
 	}
 }

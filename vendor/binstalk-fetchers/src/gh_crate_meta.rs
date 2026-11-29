@@ -305,6 +305,7 @@ impl super::Fetcher for GhCrateMeta {
 			.expect("download is called once");
 		download_to(
 			response,
+			&resolved.url,
 			archive,
 			&mut data_verifier,
 			crate::archive::Limits::RELEASE.archive,

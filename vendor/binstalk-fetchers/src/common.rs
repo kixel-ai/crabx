@@ -62,7 +62,7 @@ pub(super) const SMALL_FILE: u64 = 64 << 10;
 /// `url`'s body, failing once it passes `limit` bytes.
 pub(super) async fn download_bytes(client: &Client, url: Url, limit: u64) -> Result<Vec<u8>, FetchError> {
 	let mut bytes = Vec::new();
-	read_body(client.get(url).send(true).await?, limit, |chunk| {
+	read_body(client.get(url.clone()).send(true).await?, &url, limit, |chunk| {
 		bytes.extend_from_slice(chunk);
 		Ok(())
 	})
@@ -73,12 +73,13 @@ pub(super) async fn download_bytes(client: &Client, url: Url, limit: u64) -> Res
 /// Stream `url`'s body into `file` through `verifier`, failing once it passes `limit` bytes.
 pub(super) async fn download_to(
 	response: Response,
+	url: &Url,
 	file: &mut std::fs::File,
 	verifier: &mut dyn DataVerifier,
 	limit: u64,
 ) -> Result<(), FetchError> {
 	use std::io::Write;
-	read_body(response, limit, |chunk| {
+	read_body(response, url, limit, |chunk| {
 		verifier.update(chunk);
 		file.write_all(chunk)
 	})
@@ -87,10 +88,10 @@ pub(super) async fn download_to(
 
 async fn read_body(
 	mut response: Response,
+	url: &Url,
 	limit: u64,
 	mut sink: impl FnMut(&bytes::Bytes) -> std::io::Result<()>,
 ) -> Result<(), FetchError> {
-	let url = response.url().clone();
 	let too_large = || FetchError::TooLarge(Box::new(url.clone()), limit);
 	let declared = response.headers().get(header::CONTENT_LENGTH);
 	if declared
@@ -174,8 +175,10 @@ mod tests {
 				);
 				let mut file = tempfile::tempfile().unwrap();
 				let mut counted = Counted(0);
+				let url = serve(declared).await;
 				let error = download_to(
-					client.get(serve(declared).await).send(true).await.unwrap(),
+					client.get(url.clone()).send(true).await.unwrap(),
+					&url,
 					&mut file,
 					&mut counted,
 					999,
@@ -186,8 +189,10 @@ mod tests {
 				assert!(file.metadata().unwrap().len() <= 999 && counted.0 <= 999);
 				let mut file = tempfile::tempfile().unwrap();
 				let mut counted = Counted(0);
+				let url = serve(declared).await;
 				download_to(
-					client.get(serve(declared).await).send(true).await.unwrap(),
+					client.get(url.clone()).send(true).await.unwrap(),
+					&url,
 					&mut file,
 					&mut counted,
 					1000,
