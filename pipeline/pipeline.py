@@ -318,7 +318,8 @@ def skipped(stdout, stderr, name, package_id, root, package_dir):
         return None
     # A failure with no diagnostic, such as a build script, a linker, a resolver, or a crashed
     # rustc, shows only in Cargo's output. The sole error it may show is this package failing.
-    if "Caused by:" in stderr:
+    # Cargo's cause block, as when rustc was killed after reporting; a warning may only mention it.
+    if "Caused by:" in stderr.splitlines():
         return None
     failed = re.compile(rf"error: could not compile `{re.escape(name)}` \([^)]*\) due to \d+ previous errors?(; \d+ warnings? emitted)?")
     if any(line.startswith("error") and not failed.fullmatch(line) for line in stderr.splitlines()):

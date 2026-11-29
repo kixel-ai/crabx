@@ -532,6 +532,8 @@ class Pipeline(unittest.TestCase):
         ):
             with self.subTest(case):
                 self.assertIsNone(self.classify("direct", lines, stderr))
+        # A build script's warning may mention a cause without being one.
+        self.assertEqual(self.classify("direct", stderr=self.STREAMS["direct"]["stderr"] + "warning: dep@0.1.0: Optional probe failed. Caused by: tool missing\n"), ["app does not support unix"])
         # Cargo's own accompanying lines, and rustc's summary of the crate, are not failures.
         summary = json.loads(message)
         summary["message"].update(message="aborting due to 1 previous error", spans=[])
