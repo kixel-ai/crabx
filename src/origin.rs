@@ -4,7 +4,7 @@
 //! (through `pkg-url`, a repository redirect, or an archive redirect) would read as unattested
 //! there. Any disagreement between those origins is an error, never a guess.
 
-use crate::fetchers::Receipt;
+use crate::fetchers::Source;
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{Url, redirect::Policy};
 use semver::Version;
@@ -71,18 +71,18 @@ pub struct Origin {
 	pub asset: Url,
 }
 
-/// Find `receipt`'s origin. A conflicting or ambiguous GitHub origin is an error.
-pub fn resolve(receipt: &Receipt, redirects: &Redirects) -> Result<Origin> {
-	let chains = redirects.chains(&receipt.url);
+/// Find `source`'s origin. A conflicting or ambiguous GitHub origin is an error.
+pub fn resolve(source: &Source, redirects: &Redirects) -> Result<Origin> {
+	let chains = redirects.chains(&source.url);
 	Ok(Origin {
 		repo: origin(
-			receipt.declared.as_deref(),
-			receipt.repository.as_deref(),
-			receipt.explicit,
-			&receipt.url,
+			source.declared.as_deref(),
+			source.repository.as_deref(),
+			source.explicit,
+			&source.url,
 			&chains,
 		)?,
-		asset: release_asset(&receipt.url, &chains)?,
+		asset: release_asset(&source.url, &chains)?,
 	})
 }
 
@@ -131,38 +131,30 @@ fn release_asset(url: &Url, chains: &[Vec<Url>]) -> Result<Url> {
 	Ok(found.into_values().next().unwrap_or(url).clone())
 }
 
-/// The GitHub release asset `url` was served from after `redirects`, or `url` itself.
-pub fn asset(url: &Url, redirects: &Redirects) -> Result<Url> {
-	release_asset(url, &redirects.chains(url))
-}
-
-/// Whether `asset` is a GitHub release asset whose tag names another release than `version`. Its
-/// tag names `version` when, after an optional prefix ending in a separator or a `v`, as in
-/// `v1.2.3` or `tool-v1.2.3`, the rest is `version`; build metadata may be left off the tag.
+/// Whether `asset` is a GitHub release asset whose tag names another release than `version`. The
+/// tag's version is the rest of the tag from the first place, after an optional prefix ending in a
+/// separator or a `v`, as in `v1.2.3` or `tool-v1.2.3`, where the rest parses as SemVer, so a
+/// version inside another's build metadata is never taken. Build metadata may be left off the tag.
 pub fn other_release(asset: &Url, version: &Version) -> Result<bool> {
 	let Some((_, tag)) = release(asset)? else {
 		return Ok(false);
 	};
 	let separator = |c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '+';
-	let named = tag.char_indices().any(|(i, c)| {
+	let found = tag.char_indices().find_map(|(i, c)| {
 		let prefix = &tag[..i];
 		let starts = match prefix.strip_suffix(['v', 'V']) {
 			Some(rest) => rest.is_empty() || rest.ends_with(separator),
 			None => prefix.is_empty() || prefix.ends_with(separator),
 		};
-		starts
-			&& c.is_ascii_digit()
-			&& Version::parse(&tag[i..]).is_ok_and(|found| {
-				found == *version
-					|| (found.build.is_empty()
-						&& found
-							== Version {
-								build: semver::BuildMetadata::EMPTY,
-								..version.clone()
-							})
-			})
+		(starts && c.is_ascii_digit())
+			.then(|| Version::parse(&tag[i..]).ok())
+			.flatten()
 	});
-	Ok(!named)
+	let unbuilt = Version {
+		build: semver::BuildMetadata::EMPTY,
+		..version.clone()
+	};
+	Ok(!found.is_some_and(|found| found == *version || (found.build.is_empty() && found == unbuilt)))
 }
 
 /// The `(repository, tag)` of a GitHub release asset URL, and none for any other URL.
@@ -386,6 +378,7 @@ mod tests {
 			"1.2.3-rc.1",
 			"tool1.2.3",
 			"v2.0.0+1.2.3",
+			"v2.0.0+upstream-1.2.3",
 			"nightly",
 			"latest",
 		] {
@@ -407,7 +400,7 @@ mod tests {
 			&latest,
 			vec![url("https://github.com/a/b/releases/download/v1.2.4/tool.tgz")],
 		);
-		assert!(other_release(&asset(&latest, &redirects).unwrap(), &version).unwrap());
+		assert!(other_release(&release_asset(&latest, &redirects.chains(&latest)).unwrap(), &version).unwrap());
 	}
 
 	#[test]

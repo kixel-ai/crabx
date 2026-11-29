@@ -129,8 +129,8 @@ pub trait Fetcher: Send + Sync {
 		None
 	}
 
-	/// The archive URL, before redirects, once [`Fetcher::find`] has found it.
-	fn url(&self) -> Option<&url::Url> {
+	/// Where the archive comes from, once [`Fetcher::find`] has found it.
+	fn source(&self) -> Option<Source> {
 		None
 	}
 
@@ -373,9 +373,9 @@ pub struct TargetData<T: leon::Values + ?Sized> {
 
 pub type TargetDataErased = TargetData<dyn leon::Values + Send + Sync + 'static>;
 
-/// The archive bytes that supplied the extracted files.
+/// Where the archive comes from, known once discovery has found it.
 #[derive(Clone, Debug)]
-pub struct Receipt {
+pub struct Source {
 	/// The repository crates.io lists for the crate.
 	pub declared: Option<String>,
 	/// `declared` after redirects, as binstalk derives default archive URLs from it.
@@ -384,6 +384,12 @@ pub struct Receipt {
 	pub explicit: bool,
 	/// The resolved archive URL before redirects.
 	pub url: url::Url,
+}
+
+/// The archive bytes that supplied the extracted files.
+#[derive(Clone, Debug)]
+pub struct Receipt {
+	pub source: Source,
 	/// SHA-256 of every downloaded archive byte.
 	pub sha256: [u8; 32],
 }
