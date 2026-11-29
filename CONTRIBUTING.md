@@ -20,6 +20,9 @@ Have at least these sections:
 
 CI runs no checks on pull requests; `check` reruns `just ci` after each push to `main`.
 Dependabot runs nothing locally, so run `just ci` on its PR's head before queueing it.
+`just ci` has no real targets or live services, so before queueing a head, Dependabot's included, dispatch on its branch (`gh workflow run <file> --ref <branch>`) and wait for a pass:
+- `crabx-test.yml` when it changes `pipeline/`, `.github/workflows/crabx*.yml`, or `.github/actions/crabx-archives/`.
+- `e2e.yml` when it changes `e2e.yml`, `crabx-build.yml`, `pipeline/`, `install.sh`, `install.ps1`, `release.py`, `npm/`, `src/launcher.rs`, or the e2e and installer tests, since `site.yml` deploys the installers on merge.
 A PR lands once its local `quest review` rounds pass; queue the reviewed head with `quest merge <pr>`.
 The admin bypass of `main`'s rulesets is for emergencies.
 
