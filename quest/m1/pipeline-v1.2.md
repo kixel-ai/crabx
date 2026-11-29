@@ -24,5 +24,4 @@ cleared when `git ls-remote origin 'refs/tags/pipeline-v1.2.0^{}'` prints the pi
 
 ## Required
 
-- [Bundle license notices](/quest/m1/pipeline-notices.md) - the release holds them.
 - [Skip targets a crate rules out](/quest/m1/pipeline-target-skip.md) - the release holds it.

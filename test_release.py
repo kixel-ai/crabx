@@ -43,11 +43,14 @@ def archive(path, members):
             tar.addfile(info, io.BytesIO(data))
 
 
-def archives(directory, version):
+def archives(directory, version, notices=True):
     directory.mkdir(parents=True, exist_ok=True)
     for target in r.NPM_TARGETS:
         filename = "crabx.exe" if "windows" in target else "crabx"
-        archive(directory / f"crabx-{target}-v{version}.tgz", {f"crabx-{target}-v{version}/{filename}": target.encode()})
+        members = {f"crabx-{target}-v{version}/{filename}": target.encode()}
+        if notices:
+            members[f"crabx-{target}-v{version}/{r.NOTICES}"] = b"notices for " + target.encode()
+        archive(directory / f"crabx-{target}-v{version}.tgz", members)
 
 
 class Plan(unittest.TestCase):
@@ -235,13 +238,24 @@ class Pack(unittest.TestCase):
                 check=True, capture_output=True, text=True, cwd=temp,
             )
             files = {f["path"]: f["mode"] for f in json.loads(packed.stdout)[0]["files"]}
-            self.assertEqual(files, {"bin/crabx": 0o755, "LICENSE": 0o644, "package.json": 0o644})
+            self.assertEqual(files, {"bin/crabx": 0o755, "LICENSE": 0o644, r.NOTICES: 0o644, "package.json": 0o644})
+            self.assertEqual((temp / "packages/@kixel/crabx-darwin-arm64" / r.NOTICES).read_text(), "notices for aarch64-apple-darwin")
+            # Releases from before the pipeline carried notices hold only the binary.
+            archives(temp / "old", "1.0.0", notices=False)
+            r.pack("1.0.0", temp / "old", temp / "old-packages")
+            self.assertFalse((temp / "old-packages/@kixel/crabx-darwin-arm64" / r.NOTICES).exists())
+            spec = importlib.util.spec_from_file_location("pipeline", HERE / "pipeline/pipeline.py")
+            pipeline = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(pipeline)
+            self.assertEqual(r.NOTICES, pipeline.NOTICES)
 
     def test_archive_with_another_layout_is_refused(self):
         with tempfile.TemporaryDirectory() as temp:
             temp = Path(temp)
             for members in (
                 {"crabx-x86_64-apple-darwin-v1.0.0/crabx": b"", "crabx-x86_64-apple-darwin-v1.0.0/extra": b""},
+                {"crabx-x86_64-apple-darwin-v1.0.0/THIRD-PARTY-NOTICES.txt": b""},
+                {"crabx-x86_64-apple-darwin-v1.0.0/crabx": b"", "crabx-x86_64-apple-darwin-v1.0.0/LICENSE": b""},
                 {"../crabx": b""},
                 {"crabx-x86_64-apple-darwin-v1.0.1/crabx": b""},
             ):

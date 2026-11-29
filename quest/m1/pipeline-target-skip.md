@@ -89,6 +89,4 @@ user sees the crate's own `compile_error!` message.
 
 ## Related
 
-- [Bundle license notices](/quest/m1/pipeline-notices.md) - also changes what an archive and a
-  release hold. Either one can land first.
 - [Tag pipeline-v1.2.0](/quest/m1/pipeline-v1.2.md) - releases this.

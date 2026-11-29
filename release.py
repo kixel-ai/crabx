@@ -25,6 +25,8 @@ SOURCE_REF = "refs/heads/main"
 INDEX = "https://index.crates.io/cr/ab/crabx"
 NPM = "https://registry.npmjs.org"
 HERE = Path(__file__).resolve().parent
+# The licenses of everything in a release archive's binaries, beside them, as the pipeline names it.
+NOTICES = "THIRD-PARTY-NOTICES.txt"
 # npm's names for each release target, as the launcher maps them.
 NPM_TARGETS = {
     "x86_64-unknown-linux-gnu": ("linux", "x64"),
@@ -223,17 +225,23 @@ def verify(archive, version):
 
 
 def extract(archive, target, version, destination):
-    """Copy the archive's crabx binary to destination, refusing any other layout."""
+    """Copy the archive's crabx binary to destination/bin and its notices file, when it has one, to destination, refusing any other layout."""
     filename = "crabx.exe" if "windows" in target else "crabx"
-    wanted = f"crabx-{target}-v{version}/{filename}"
+    root = f"crabx-{target}-v{version}/"
+    # Archives built before the pipeline carried notices hold only the binary.
     with tarfile.open(archive, "r:gz") as tar:
-        members = [member for member in tar.getmembers() if member.isfile()]
-        if [member.name for member in members] != [wanted]:
-            raise ValueError(f"{archive.name} holds {[m.name for m in members]}, not {wanted}")
-        destination.mkdir(parents=True)
-        with tar.extractfile(members[0]) as source, open(destination / filename, "wb") as binary:
-            shutil.copyfileobj(source, binary)
-    (destination / filename).chmod(0o755)
+        files = [member for member in tar.getmembers() if member.isfile()]
+        members = {member.name: member for member in files}
+        if len(members) != len(files) or root + filename not in members or set(members) - {root + filename, root + NOTICES}:
+            raise ValueError(f"{archive.name} holds {sorted(members)}, not {root + filename} and optionally {root + NOTICES}")
+        (destination / "bin").mkdir(parents=True)
+        for name, path in ((filename, destination / "bin" / filename), (NOTICES, destination / NOTICES)):
+            if root + name in members:
+                with tar.extractfile(members[root + name]) as source, open(path, "wb") as dest:
+                    shutil.copyfileobj(source, dest)
+    (destination / "bin" / filename).chmod(0o755)
+    if (destination / NOTICES).exists():
+        (destination / NOTICES).chmod(0o644)
 
 
 def manifest(name, version, description, **fields):
@@ -265,7 +273,7 @@ def pack(version, archives, out):
     for target, (platform, arch) in NPM_TARGETS.items():
         name = platform_name(target)
         directory = out / name
-        extract(archives / f"crabx-{target}-v{version}.tgz", target, version, directory / "bin")
+        extract(archives / f"crabx-{target}-v{version}.tgz", target, version, directory)
         fields = {"os": [platform], "cpu": [arch]}
         if platform == "linux":
             fields["libc"] = ["glibc"]
