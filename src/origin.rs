@@ -7,6 +7,7 @@
 use crate::fetchers::Receipt;
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{Url, redirect::Policy};
+use semver::Version;
 use std::{
 	collections::{BTreeMap, BTreeSet, HashMap},
 	sync::{Arc, Mutex},
@@ -117,6 +118,29 @@ fn release_asset(url: &Url, chains: &[Vec<Url>]) -> Result<Url> {
 		"the archive's redirects lead to several GitHub releases"
 	);
 	Ok(found.into_values().next().unwrap_or(url).clone())
+}
+
+/// Whether `url` serves whichever release is newest, as GitHub's `releases/latest/download`
+/// does, so only the release it redirects to says which version the archive is.
+pub fn floating(url: &Url) -> Result<bool> {
+	Ok(repository_url(url)?.is_some() && url.path().contains("/releases/latest/download/"))
+}
+
+/// Whether `asset`'s release tag names `version`: the bare version, or the version after a `v`
+/// or a separator, as in `v1.2.3` or `tool-v1.2.3`, but not `11.2.3`.
+pub fn names(asset: &Url, version: &Version) -> Result<bool> {
+	let Some((_, tag)) = release(asset)? else {
+		return Ok(false);
+	};
+	let Some(prefix) = tag.strip_suffix(version.to_string().as_str()) else {
+		return Ok(false);
+	};
+	let word = |p: &str| p.ends_with(|c: char| c.is_ascii_alphanumeric());
+	let prefix = match prefix.strip_suffix(['v', 'V']) {
+		Some(rest) if !word(rest) => rest,
+		_ => prefix,
+	};
+	Ok(!word(prefix) && !prefix.ends_with('.'))
 }
 
 /// The `(repository, tag)` of a GitHub release asset URL, and none for any other URL.
@@ -307,6 +331,47 @@ mod tests {
 			asset(&latest, &[vec![tagged.clone()], vec![query], vec![encoded]]),
 			tagged
 		);
+	}
+
+	#[test]
+	fn a_floating_release_must_name_the_version() {
+		let latest = url("https://github.com/a/b/releases/latest/download/tool.tgz");
+		assert!(floating(&latest).unwrap());
+		assert!(!floating(&url("https://github.com/a/b/releases/download/v1.2.3/tool.tgz")).unwrap());
+		assert!(!floating(&url("https://example.com/releases/latest/download/tool.tgz")).unwrap());
+		let version = Version::new(1, 2, 3);
+		let names = |tag: &str| {
+			names(
+				&url(&format!("https://github.com/a/b/releases/download/{tag}/tool.tgz")),
+				&version,
+			)
+			.unwrap()
+		};
+		for tag in [
+			"1.2.3",
+			"v1.2.3",
+			"V1.2.3",
+			"tool-v1.2.3",
+			"tool-1.2.3",
+			"tool@1.2.3",
+			"tool%2Dv1.2.3",
+		] {
+			assert!(names(tag), "{tag}");
+		}
+		for tag in [
+			"1.2.4",
+			"v1.2.4",
+			"11.2.3",
+			"v11.2.3",
+			"1.1.2.3",
+			"nav1.2.3",
+			"1.2.3-rc.1",
+			"tool1.2.3",
+		] {
+			assert!(!names(tag), "{tag}");
+		}
+		// A latest URL that never redirected names no release.
+		assert!(!self::names(&latest, &version).unwrap());
 	}
 
 	#[test]

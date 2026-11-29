@@ -16,7 +16,7 @@ crabx moq-cli --help
 Install crabx once, from its release:
 
 ```sh
-npx @kixel/crabx install
+npx @kixel/crabx@latest install
 curl --proto '=https' --tlsv1.2 -fsSL https://crabx.kixel.me/install.sh | sh
 powershell -ExecutionPolicy Bypass -c "curl.exe --proto '=https' --tlsv1.2 -fsSL https://crabx.kixel.me/install.ps1 | Out-String | iex"
 npm install -g @kixel/crabx
@@ -86,10 +86,11 @@ It never installs into `~/.cargo/bin`. A release with no usable prebuilt binary 
 platform compiles with `cargo install --locked` into crabx's cache instead, saying so on
 stderr; `--build` compiles even when one exists. Trust failures never fall back to compiling.
 Cargo runs from the filesystem root, not the current directory, which may be an
-untrusted checkout, with `CARGO`, `CARGO_HOME`, `CARGO_TARGET_DIR`, and `PATH` resolved
+untrusted checkout, with `CARGO`, `CARGO_HOME`, `CARGO_TARGET_DIR` (or
+`CARGO_BUILD_TARGET_DIR`), and `PATH` resolved
 against the current directory first. Since Cargo reads `.cargo/config.toml` and
 `.cargo/config` in `CARGO_HOME`'s parent directories, a `CARGO_HOME` set or a
-`CARGO_TARGET_DIR` inside the current git checkout (or its superproject), Cargo
+target directory inside the current git checkout (or its superproject), Cargo
 configuration in a parent `CARGO_HOME` shares with the current directory, or Cargo or
 rustup configuration (`rust-toolchain.toml`) at the root is an error. A cached build
 still runs and its background refresh still checks the index for yanks and fetches prebuilt
@@ -147,7 +148,10 @@ or redirect that downloads from a different GitHub repository fails, as does a G
 CDN URL (`release-assets.githubusercontent.com`) that no `github.com` release URL redirected
 to directly. A crate whose `repository` is not on GitHub, or redirects into it, may serve releases
 from GitHub only when its own `pkg-url` names that repository itself, not through `{ repo }`. A crate with no `repository` whose
-`pkg-url` names a GitHub release is attested in that repository. The verified result
+`pkg-url` names a GitHub release is attested in that repository. A `pkg-url` through
+`releases/latest/download` serves whichever release is newest, so its archive counts as the
+requested version's only when the release it redirects to is tagged with that version (such as
+`v1.2.3` or `tool-v1.2.3`); otherwise it is no usable prebuilt binary. The verified result
 stays with the cached entry; a pinned, cached invocation makes no network request and
 requires neither Cargo nor GitHub's CLI.
 

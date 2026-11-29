@@ -99,7 +99,7 @@ jobs:
           path: tarballs/*.tgz
           if-no-files-found: error
 
-  # `npx @kixel/crabx install`, then a crate's launcher, run from a new shell on every OS.
+  # `npx @kixel/crabx@latest install`, then a crate's launcher, run from a new shell on every OS.
   install:
     needs: [plan, pack]
     strategy:

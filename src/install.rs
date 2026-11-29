@@ -275,6 +275,11 @@ impl Package<'_> {
 		} else {
 			let receipt = fetcher.receipt().context("missing archive digest")?;
 			let origin = origin::resolve(receipt, redirects)?;
+			// A `releases/latest/download` URL serves the newest release, which may be another
+			// version than this one, so it isn't this version's archive unless its tag says so.
+			if origin::floating(&receipt.url)? && !origin::names(&origin.asset, &self.version)? {
+				return Ok(None);
+			}
 			trust::verify(
 				receipt,
 				trust::Subject {
@@ -895,6 +900,14 @@ mod tests {
 			error.contains("the archive comes from GitHub repository c/d"),
 			"{error}"
 		);
+		assert!(!unpacked(stage.path()));
+		// A latest URL that resolved to no release of this version is not its archive.
+		let latest = (
+			"https://github.com/a/b/releases/latest/download/tool.tgz",
+			Some("https://github.com/a/b"),
+		);
+		let (stage, record) = install(fake(false, true, Some(latest)));
+		assert!(record.unwrap().is_none());
 		assert!(!unpacked(stage.path()));
 		let (stage, result) = install(fake(false, true, None));
 		assert!(result.is_err());

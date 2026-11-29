@@ -29,7 +29,8 @@ fn crabx(temp: &Path) -> Command {
 		// Cargo sets CARGO for tests; the developer's CARGO_HOME would escape HOME.
 		.env_remove("CARGO")
 		.env_remove("CARGO_HOME")
-		.env_remove("CARGO_TARGET_DIR");
+		.env_remove("CARGO_TARGET_DIR")
+		.env_remove("CARGO_BUILD_TARGET_DIR");
 	command
 }
 
@@ -671,6 +672,19 @@ fn builds_reject_a_cargo_home_the_checkout_controls_or_configures() {
 		assert_eq!(output.status.code(), Some(1));
 		assert!(String::from_utf8_lossy(&output.stderr).contains(error), "{home:?}");
 	}
+	// Cargo's other name for the target directory is resolved and checked the same way.
+	let output = checkout
+		.crabx()
+		.args(["--build", "fixture@1.2.3"])
+		.env("CARGO_BUILD_TARGET_DIR", "target")
+		.output()
+		.unwrap();
+	assert_eq!(output.status.code(), Some(1));
+	let stderr = String::from_utf8_lossy(&output.stderr);
+	assert!(
+		stderr.contains("target directory") && stderr.contains("is inside the checkout"),
+		"{stderr}"
+	);
 	fs::remove_file(work.join(".cargo/config.toml")).unwrap();
 	let output = checkout.crabx().args(["--build", "fixture@1.2.3"]).output().unwrap();
 	assert_eq!(output.status.code(), Some(37));
