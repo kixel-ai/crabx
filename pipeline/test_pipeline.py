@@ -172,12 +172,14 @@ class Pipeline(unittest.TestCase):
     def workspace(self, tmp, demo_license='license = "MIT OR Apache-2.0"'):
         """A crate whose dependencies cover each kind, all path dependencies, so Cargo resolves it offline."""
         crates = {
-            "demo": (f'{demo_license}\n[features]\nextra = ["dep:feat"]\n[dependencies]\nplain = {{ path = "../plain" }}\nfeat = {{ path = "../feat", optional = true }}\nderive = {{ path = "../derive" }}\nbare = {{ path = "../bare" }}\n'
+            "demo": (f'{demo_license}\n[features]\nextra = ["dep:feat"]\n[dependencies]\nplain = {{ path = "../plain" }}\nfeat = {{ path = "../feat", optional = true }}\nderive = {{ path = "../derive" }}\nbare = {{ path = "../bare" }}\nnoticed = {{ path = "../noticed" }}\n'
                      '[target.\'cfg(windows)\'.dependencies]\nwinonly = { path = "../winonly" }\n[build-dependencies]\nbuilder = { path = "../builder" }\n[dev-dependencies]\ndevonly = { path = "../devonly" }\n',
                      {"LICENSE-MIT": "demo MIT\n", "NOTICE": "demo notice\n", "src/main.rs": "fn main() {}\n"}),
-            "plain": ('license = "MIT"\n', {"LICENSE": "plain license\n", "LICENSES/extra": "not a root file\n"}),
+            "plain": ('license = "MIT"\n', {"LICENSE": "plain license\n", "LICENSE-THIRD-PARTY/vendored/MIT": "vendored MIT\n", "src/LICENSE": "not at the root\n"}),
             "feat": ('license = "Zlib"\n', {"COPYING": "feat copying\n"}),
-            "winonly": ('license-file = "legal/TERMS"\n', {"legal/TERMS": "winonly terms\n"}),
+            "winonly": ('license-file = "legal/LICENSE"\n', {"legal/LICENSE": "winonly terms\n", "LICENSE": "winonly root\n"}),
+            # A notice is no license text, so the standard text joins it.
+            "noticed": ('license = "MIT"\n', {"NOTICE.md": "noticed notice\n"}),
             "derive": ('license = "MIT"\n[lib]\nproc-macro = true\n[dependencies]\nmacro-only = { path = "../macro-only" }\n', {"LICENSE": "derive\n"}),
             "macro-only": ('license = "MIT"\n', {"LICENSE": "macro-only\n"}),
             "builder": ('license = "MIT"\n', {"LICENSE": "builder\n"}),
@@ -223,26 +225,29 @@ class Pipeline(unittest.TestCase):
             windows = self.notices(manifest, "x86_64-pc-windows-msvc", lib)
         packages = lambda text: re.findall(r"^=+\n(\S+) ", text, re.M)
         # Every feature, the target's own dependencies, and never a build dependency, proc-macro, or what only a proc-macro uses.
-        self.assertEqual(packages(linux), ["bare", "demo", "feat", "plain", "Rust", "GNU"])
-        self.assertEqual(packages(windows), ["bare", "demo", "feat", "plain", "winonly", "Rust"])
+        self.assertEqual(packages(linux), ["bare", "demo", "feat", "noticed", "plain", "Rust", "GNU"])
+        self.assertEqual(packages(windows), ["bare", "demo", "feat", "noticed", "plain", "winonly", "Rust"])
         self.assertIn("demo 1.2.3\nLicense: MIT OR Apache-2.0\n\n-------- LICENSE-MIT\n\ndemo MIT\n\n-------- NOTICE\n\ndemo notice\n", linux)
         self.assertIn("feat 1.2.3\nLicense: Zlib\n\n-------- COPYING\n\nfeat copying\n", linux)
-        self.assertNotIn("not a root file", linux)
-        self.assertIn("winonly 1.2.3\n\n-------- TERMS\n\nwinonly terms\n", windows)
+        self.assertIn("plain 1.2.3\nLicense: MIT\n\n-------- LICENSE\n\nplain license\n\n-------- LICENSE-THIRD-PARTY/vendored/MIT\n\nvendored MIT\n", linux)
+        self.assertNotIn("not at the root", linux)
+        self.assertIn("winonly 1.2.3\n\n-------- LICENSE\n\nwinonly root\n\n-------- legal/LICENSE\n\nwinonly terms\n", windows)
+        self.assertIn("noticed ships no license text, so each of its licenses' standard texts follows.\n\n-------- NOTICE.md\n\nnoticed notice\n\n-------- MIT (standard text)\n\nMIT standard\n", linux)
         # A package without license files names its authors and carries each license's standard text.
         self.assertIn(
             "bare 1.2.3\nLicense: MIT/Apache-2.0 WITH LLVM-exception\nRepository: https://example.com/bare\nAuthors: Ann <ann@example.com>\n"
-            "bare ships no license file, so each of its licenses' standard texts follows.\n\n-------- MIT (standard text)\n\nMIT standard\n\n"
+            "bare ships no license text, so each of its licenses' standard texts follows.\n\n-------- MIT (standard text)\n\nMIT standard\n\n"
             "-------- Apache-2.0 (standard text)\n\nApache standard\n\n-------- LLVM-exception (standard text)\n\nLLVM standard\n",
             linux,
         )
         # The toolchain's own notices for the standard library, as text.
-        self.assertIn("Copyright notices for The Rust Standard Library", windows)
+        self.assertIn("\n\nCopyright notices for The Rust Standard Library\n", windows)
         self.assertNotIn("<h1>", windows)
+        self.assertEqual(windows.count("Copyright notices for The Rust Standard Library"), 1)
         # Only glibc startup code without the linking exception needs a notice.
         # Another architecture's entry point never links.
         self.assertIn("The binaries may link csu/init.c from the GNU C Library", linux)
-        self.assertEqual(linux.count("-------- "), 9)
+        self.assertEqual(linux.count("-------- "), 12)
         self.assertIn("-------- LGPL-2.1-or-later (standard text)\n\nLGPL standard\n", linux)
 
     def test_notices_for_libc(self):
@@ -266,6 +271,20 @@ class Pipeline(unittest.TestCase):
             Path(tmp, "demo/Cargo.toml").write_text(Path(tmp, "demo/Cargo.toml").read_text().replace("[features]", 'license-file = "GONE"\n[features]'))
             with self.assertRaisesRegex(ValueError, "license-file GONE is missing"):
                 self.notices(manifest, "x86_64-pc-windows-msvc", self.zig_lib(tmp + "/z"))
+
+    def test_a_crate_exporting_a_proc_macro_is_still_listed(self):
+        package = lambda name, kind: {"id": name, "name": name, "version": "1.2.3", "targets": [{"kind": [kind]}, {"kind": ["bin"]}]}
+        metadata = {
+            "packages": [package("demo", "proc-macro"), package("dep", "lib"), package("derive", "proc-macro")],
+            "workspace_members": ["demo"],
+            "resolve": {"nodes": [{"id": "demo", "deps": [{"pkg": pkg, "dep_kinds": [{"kind": None}]} for pkg in ("dep", "derive")]}, {"id": "dep", "deps": []}, {"id": "derive", "deps": []}]},
+        }
+        self.assertEqual([package["name"] for package in p.linked(metadata, {"name": "demo", "version": "1.2.3"})], ["demo", "dep"])
+
+    def test_html_text_skips_what_no_reader_sees(self):
+        parser = p.HtmlText()
+        parser.feed("<html><head><title>T</title><style>b { x: y }</style></head><body><h1>Notices</h1>\n\n\n\n<pre>a &amp; b\n  indented</pre><script>x()</script></body></html>")
+        self.assertEqual(parser.text(), "Notices\n\na & b\n  indented")
 
     def test_license_ids(self):
         self.assertEqual(p.license_ids("(MIT OR Apache-2.0) AND Unicode-3.0"), ["MIT", "Apache-2.0", "Unicode-3.0"])

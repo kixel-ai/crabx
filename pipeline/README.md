@@ -15,13 +15,14 @@ Beside the binaries, each archive holds `THIRD-PARTY-NOTICES.txt`, starting with
 package its binaries link on that target with all features: Cargo's normal
 dependencies, not build dependencies, dev-dependencies, or proc-macros. For each
 package, it gives the name, version, license expression, and the `license-file` plus
-root `LICENSE*`, `LICENCE*`, `COPYING*`, `NOTICE*`, and `COPYRIGHT*` files it ships.
-A package that ships none gets its authors, its repository, and the standard text of
-each license its expression names, from a pinned commit of SPDX's license list. It
-then adds the standard library's notices from the building toolchain's
-`COPYRIGHT-library.html`, which needs Rust 1.85 or later. Musl archives add musl's
-copyright from zig. GNU archives add an LGPL-2.1 notice for each glibc startup
-source zig links that lacks glibc's linking exception. A package declaring neither
+every root `LICENSE*`, `LICENCE*`, `COPYING*`, `NOTICE*`, and `COPYRIGHT*` file or
+directory it ships. A package that ships no license text, only notices or nothing,
+also gets its authors and the standard text of each license its expression names,
+from a pinned commit of SPDX's license list. It then adds the standard library's
+notices from the building toolchain's `COPYRIGHT-library.html`, which needs Rust
+1.85 or later. Musl archives add musl's copyright from zig. GNU archives add an
+LGPL-2.1 notice, with the complete source, for each glibc startup source zig ships
+that lacks glibc's linking exception. A package declaring neither
 `license` nor `license-file` fails the build, naming the package, so the dry run
 catches it before publishing.
 
