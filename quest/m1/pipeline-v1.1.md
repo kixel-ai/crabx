@@ -1,18 +1,19 @@
-# [S] Release pipeline v1.1.0 with musl builds and consumer dry runs
+# [S] Push the pipeline-v1.1.0 tag
 
 ## Goal
 
-The annotated tag `pipeline-v1.1.0` names the pipeline commit that builds static musl Linux
-archives and offers consumers a dry run, and `crabx init`, crabx's own `release.yml`, and `pipeline/README.md`'s caller pin that
-commit, and `pipeline/README.md`'s dry-run example names it in place of `<pipeline commit>`,
-so consumers (kixel-ai/token-max first) can adopt it.
+The annotated tag `pipeline-v1.1.0` points to `2f3208aa4695fd1517a12f7a8891980f67d039d3`,
+the commit pinned by `crabx init`, `release.yml`, and both examples in `pipeline/README.md`.
+The tag lets consumers such as kixel-ai/token-max adopt the pipeline with musl builds and consumer dry runs.
 
 ## Plan
 
-Follow the release steps at the end of `pipeline/README.md`: dispatch the pipeline on the commit
-to tag, verify each archive, all eight targets included, with `gh attestation verify`, move the
-four pins and merge, let the merge's `Release` run exercise the pin, then push the tag last.
-Adding targets and the `crabx-dry-run.yml` workflow is backward compatible for callers, so this is a minor release.
+[The fixture dispatch](https://github.com/kixel-ai/crabx/actions/runs/46288051241) built and attested
+all eight targets on the pinned commit. Each archive passed `gh attestation verify`.
 
 kixel-ai/token-max's move to the pipeline waits on this tag; its quest checks for it with
 `git ls-remote --tags https://github.com/kixel-ai/crabx pipeline-v1.1.0`.
+
+## Waiting
+
+- Maintainer (action): After [the pins PR](https://github.com/kixel-ai/crabx/pull/87) merges, confirm its main `Release` run succeeds and exercises the pinned `binaries` job. Then push the annotated `pipeline-v1.1.0` tag on `2f3208aa4695fd1517a12f7a8891980f67d039d3`, or authorize an agent to do it. Verify `git ls-remote origin 'refs/tags/pipeline-v1.1.0^{}'` prints that commit, then remove this quest.

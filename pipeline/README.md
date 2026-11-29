@@ -30,7 +30,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    uses: kixel-ai/crabx/.github/workflows/crabx.yml@b206ab0a5a2ca06abfc4672d1a61b182b51fc6f3 # pipeline-v1.0.1
+    uses: kixel-ai/crabx/.github/workflows/crabx.yml@2f3208aa4695fd1517a12f7a8891980f67d039d3 # pipeline-v1.1.0
 ```
 
 `crabx init` fills in origin's default branch and pins this release's immutable
@@ -49,7 +49,7 @@ commit or later, the first to hold it:
 ```yaml
 jobs:
   check:
-    uses: kixel-ai/crabx/.github/workflows/crabx-dry-run.yml@<pipeline commit>
+    uses: kixel-ai/crabx/.github/workflows/crabx-dry-run.yml@2f3208aa4695fd1517a12f7a8891980f67d039d3 # pipeline-v1.1.0
   publish:
     needs: check
     # ...cargo publish
@@ -103,10 +103,10 @@ public schedules after 60 inactive days; the next push or dispatch backfills
 versions published during that pause. A backfill exceeding GitHub's 256 matrix
 jobs fails explicitly.
 
-`.github/workflows/crabx-test.yml` builds the two-binary fixture on all eight targets
-with read-only permissions on PRs that change the pipeline, then runs the
-publishing job's artifact checks on them, still read-only. A manual dispatch also attests the archives
-without creating tags or releases, and bypasses crates.io discovery. Local tests
+`.github/workflows/crabx-test.yml`, dispatched manually, builds the two-binary fixture
+on all eight targets, runs the publishing job's artifact checks on them, and attests the
+archives without creating tags or releases, bypassing crates.io discovery. It also runs
+`crabx-dry-run.yml` on crabx's own checkout. Local tests
 exercise discovery, archiving, and publishing with recorded API and Cargo
 responses; the fixture workflow builds the real archives on all eight targets.
 Before tagging a pipeline release, dispatch it on the commit to tag and check each
