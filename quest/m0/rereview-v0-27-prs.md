@@ -29,17 +29,24 @@ diffs already superseded or reverted on `main`.
 Decided 2026-11-27 (maintainer): file re-review quests across active Quest
 repositories scoped by the `quest` versions used during the `0/1/2` window.
 
-Repository window:
+The repository window opens at `2026-11-25T07:42:22Z`, when
+[crabx PR 38](https://github.com/kixel-ai/crabx/pull/38) merged the first
+flat-policy pin (`556d816002`). The closed upper bound is `2026-11-27T22:58:37Z`,
+when [crabx PR 81](https://github.com/kixel-ai/crabx/pull/81) changed
+`flake.lock` from v0.29.0 (`9690cec`) to v0.30.0 (`2422aac`).
 
-- `quest` versions observed in `kixel-ai/crabx`: `556d816002` (#38), `v0.27.0` (#43), `v0.28.0` (#69), `v0.28.1` (#70), `v0.29.0` (#79).
-- Sole lower bound: PR #38 (`chore(nix): bump quest to 556d816002`, merged `2026-11-25T07:42Z`).
-- Volume snapshot at filing: 32 non-bot PRs merged since `v0.27.0` (plus any between #38 and #43).
-- Known `passed with no local reviewer` PRs include #72.
-
-Steps:
-
-1. Enumerate every non-bot PR merged in `kixel-ai/crabx` starting at
-   PR #38 (`chore(nix): bump quest to 556d816002`, merged `2026-11-25T07:42Z`) and continuing through `chore: bump quest to v0.30.0` and the last confirmed reviewer-host upgrade to `v0.30.0` (classifying PRs near both transitions by their recorded review runs). At cutover, also record every open PR carrying reviews from any in-scope flat-policy pin (`556d816002` or `v0.27.0`–`v0.29.0`) and keep it on the audit list through merge until recorded reviews verified to cover the merged diff satisfy every required seat and effort of its final `v0.30.0` rung.
+1. List non-bot PRs into `main` by GitHub's `merged_at`, including both
+   endpoints. There are 35 before applying the exclusions below. For example,
+   [crabx PR 72](https://github.com/kixel-ai/crabx/pull/72) records zero local reviewers.
+   Check the actual review runs at both boundaries. Two non-bot PRs were open
+   at the pin bump, [PR 76](https://github.com/kixel-ai/crabx/pull/76) and
+   [PR 80](https://github.com/kixel-ai/crabx/pull/80). Also inspect non-bot
+   PRs opened after the bump and before the reviewer hosts were confirmed on
+   v0.31.1 (`quest --version` returned `ef75749` on all five by
+   `2026-11-29T17:18:18Z`). For PRs spanning
+   or opened during that transition, trace any flat-policy reviews through to
+   the merged diff and apply step 2. Track open PRs with such reviews until
+   merge or closure.
 2. For each enumerated PR, apply `v0.30.0`'s risk rules to its merged diff
    (including the rule that any change adding or editing lines under `quest/`
    is at least `medium`, even if historically classified `low` before
@@ -52,17 +59,18 @@ Steps:
    - Rung 5 (`L high`, `XL med`): Sol `xhigh` + Opus `high`
    - Rung 6 (`XL high`): Sol `xhigh` + Opus `xhigh`
 
-   Inspect the PR's `quest review` commit statuses, `## Review` body record,
-   and Kixel Quest review runs, using each run's recorded base and head to
-   credit only runs that covered the merged diff (or an identical diff).
+   Inspect the PR's `quest review` statuses across its commits, its `## Review`
+   body record, and Kixel Quest review runs. Credit a seat only when its model
+   and effort qualify and the run's recorded base and head cover the merged
+   diff (or an identical diff). Replay any seat whose coverage is missing or
+   unverifiable.
    Exclude only `moq-bot` pin bumps, pure `quest/` plan deletions (keep active
    quest/plan additions and edits), diffs already reverted or superseded on
    `main`, and any PR whose merged diff already has qualifying coverage at its
    target rung (from recorded runs or equivalent prior replays).
-3. Schedule every PR retained by step 2 for the exact missing reviewer seat(s)
-   and/or effort upgrade its `v0.30.0` rung requires (read-only against its
-   merged diff). Use the following priority order solely to order the queue,
-   never to drop a retained PR or lower its required effort:
+3. For each retained PR, run the missing reviewer seats or effort upgrades
+   read-only against its merged diff at the `v0.30.0` rung. Use the following
+   priorities to order the queue. Replay every retained PR at its required effort.
    - First: under-effort `high`-risk PRs (`XS`/`S`/`M` `high` needing Sol `xhigh`, or any missing second seat).
    - Second: zero-review (`passed with no local reviewer`) PRs.
    - Third: under-effort `XS`/`S` `medium` PRs.
@@ -73,7 +81,3 @@ Steps:
    originating PR under `## Plan`. Put `## Caused by` in the body of every
    merged PR that lands a fix (both direct fixes and fixes for follow-up
    quests), where Quest's breakage tracker reads it.
-
-## Waiting
-
-- kixel-ai/quest: `v0.30.0` (the 7-rung reviewer ladder from https://github.com/kixel-ai/quest/pull/957) is published, this repository has merged `chore: bump quest to v0.30.0`, and every reviewer host's installed `quest` binary is confirmed at `>= v0.30.0`. Check `flake.lock` and `quest --version` on each reviewer host.
