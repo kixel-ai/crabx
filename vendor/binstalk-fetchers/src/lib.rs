@@ -129,6 +129,11 @@ pub trait Fetcher: Send + Sync {
 		None
 	}
 
+	/// The archive URL, before redirects, once [`Fetcher::find`] has found it.
+	fn url(&self) -> Option<&url::Url> {
+		None
+	}
+
 	/// Return the package format
 	fn pkg_fmt(&self) -> PkgFmt;
 

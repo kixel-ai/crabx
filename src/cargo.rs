@@ -34,9 +34,7 @@ impl Caller {
 			cargo: std::env::var_os("CARGO"),
 			cargo_home: std::env::var_os("CARGO_HOME"),
 			// Cargo reads `build.target-dir` from CARGO_BUILD_TARGET_DIR when CARGO_TARGET_DIR is unset.
-			target_dir: std::env::var_os("CARGO_TARGET_DIR")
-				.filter(|dir| !dir.is_empty())
-				.or_else(|| std::env::var_os("CARGO_BUILD_TARGET_DIR")),
+			target_dir: std::env::var_os("CARGO_TARGET_DIR").or_else(|| std::env::var_os("CARGO_BUILD_TARGET_DIR")),
 			path: std::env::var_os("PATH"),
 			home: directories::BaseDirs::new().map(|base| base.home_dir().to_owned()),
 			refused: std::env::var_os(REFUSED),

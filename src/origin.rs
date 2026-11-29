@@ -43,6 +43,17 @@ impl Redirects {
 			.map(|chains| chains.iter().cloned().collect())
 			.unwrap_or_default()
 	}
+
+	/// Record that a request for `start` followed `hops`, as `policy` does.
+	#[cfg(test)]
+	pub fn record(&self, start: &Url, hops: Vec<Url>) {
+		self.0
+			.lock()
+			.unwrap()
+			.entry(unfragmented(start.clone()))
+			.or_default()
+			.insert(hops);
+	}
 }
 
 // A request's redirect chain starts at its URL without the fragment, which is never sent.
@@ -120,27 +131,38 @@ fn release_asset(url: &Url, chains: &[Vec<Url>]) -> Result<Url> {
 	Ok(found.into_values().next().unwrap_or(url).clone())
 }
 
-/// Whether `url` serves whichever release is newest, as GitHub's `releases/latest/download`
-/// does, so only the release it redirects to says which version the archive is.
-pub fn floating(url: &Url) -> Result<bool> {
-	Ok(repository_url(url)?.is_some() && url.path().contains("/releases/latest/download/"))
+/// The GitHub release asset `url` was served from after `redirects`, or `url` itself.
+pub fn asset(url: &Url, redirects: &Redirects) -> Result<Url> {
+	release_asset(url, &redirects.chains(url))
 }
 
-/// Whether `asset`'s release tag names `version`: the bare version, or the version after a `v`
-/// or a separator, as in `v1.2.3` or `tool-v1.2.3`, but not `11.2.3`.
-pub fn names(asset: &Url, version: &Version) -> Result<bool> {
+/// Whether `asset` is a GitHub release asset whose tag names another release than `version`. Its
+/// tag names `version` when, after an optional prefix ending in a separator or a `v`, as in
+/// `v1.2.3` or `tool-v1.2.3`, the rest is `version`; build metadata may be left off the tag.
+pub fn other_release(asset: &Url, version: &Version) -> Result<bool> {
 	let Some((_, tag)) = release(asset)? else {
 		return Ok(false);
 	};
-	let Some(prefix) = tag.strip_suffix(version.to_string().as_str()) else {
-		return Ok(false);
-	};
-	let word = |p: &str| p.ends_with(|c: char| c.is_ascii_alphanumeric());
-	let prefix = match prefix.strip_suffix(['v', 'V']) {
-		Some(rest) if !word(rest) => rest,
-		_ => prefix,
-	};
-	Ok(!word(prefix) && !prefix.ends_with('.'))
+	let separator = |c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '+';
+	let named = tag.char_indices().any(|(i, c)| {
+		let prefix = &tag[..i];
+		let starts = match prefix.strip_suffix(['v', 'V']) {
+			Some(rest) => rest.is_empty() || rest.ends_with(separator),
+			None => prefix.is_empty() || prefix.ends_with(separator),
+		};
+		starts
+			&& c.is_ascii_digit()
+			&& Version::parse(&tag[i..]).is_ok_and(|found| {
+				found == *version
+					|| (found.build.is_empty()
+						&& found
+							== Version {
+								build: semver::BuildMetadata::EMPTY,
+								..version.clone()
+							})
+			})
+	});
+	Ok(!named)
 }
 
 /// The `(repository, tag)` of a GitHub release asset URL, and none for any other URL.
@@ -334,14 +356,10 @@ mod tests {
 	}
 
 	#[test]
-	fn a_floating_release_must_name_the_version() {
-		let latest = url("https://github.com/a/b/releases/latest/download/tool.tgz");
-		assert!(floating(&latest).unwrap());
-		assert!(!floating(&url("https://github.com/a/b/releases/download/v1.2.3/tool.tgz")).unwrap());
-		assert!(!floating(&url("https://example.com/releases/latest/download/tool.tgz")).unwrap());
+	fn a_release_asset_must_name_the_version() {
 		let version = Version::new(1, 2, 3);
-		let names = |tag: &str| {
-			names(
+		let other = |tag: &str| {
+			other_release(
 				&url(&format!("https://github.com/a/b/releases/download/{tag}/tool.tgz")),
 				&version,
 			)
@@ -356,7 +374,7 @@ mod tests {
 			"tool@1.2.3",
 			"tool%2Dv1.2.3",
 		] {
-			assert!(names(tag), "{tag}");
+			assert!(!other(tag), "{tag}");
 		}
 		for tag in [
 			"1.2.4",
@@ -367,11 +385,29 @@ mod tests {
 			"nav1.2.3",
 			"1.2.3-rc.1",
 			"tool1.2.3",
+			"v2.0.0+1.2.3",
+			"nightly",
+			"latest",
 		] {
-			assert!(!names(tag), "{tag}");
+			assert!(other(tag), "{tag}");
 		}
-		// A latest URL that never redirected names no release.
-		assert!(!self::names(&latest, &version).unwrap());
+		// Build metadata may be left off the tag, but a tag's own must match.
+		let built = Version::parse("1.2.3+abc").unwrap();
+		let tagged = |tag: &str| url(&format!("https://github.com/a/b/releases/download/{tag}/tool.tgz"));
+		assert!(!other_release(&tagged("v1.2.3"), &built).unwrap());
+		assert!(!other_release(&tagged("v1.2.3+abc"), &built).unwrap());
+		assert!(other_release(&tagged("v1.2.3+def"), &built).unwrap());
+		assert!(other_release(&tagged("v1.2.3+abc"), &version).unwrap());
+		// A URL that names no release, such as one outside GitHub, is not bound to a tag.
+		assert!(!other_release(&url("https://example.com/v9/tool.tgz"), &version).unwrap());
+		// A latest URL is checked by the release its redirects lead to.
+		let latest = url("https://github.com/a/b/releases/latest/download/tool.tgz");
+		let redirects = Redirects::default();
+		redirects.record(
+			&latest,
+			vec![url("https://github.com/a/b/releases/download/v1.2.4/tool.tgz")],
+		);
+		assert!(other_release(&asset(&latest, &redirects).unwrap(), &version).unwrap());
 	}
 
 	#[test]

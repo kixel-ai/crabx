@@ -341,6 +341,10 @@ impl super::Fetcher for GhCrateMeta {
 		self.receipt.get()
 	}
 
+	fn url(&self) -> Option<&Url> {
+		Some(&self.resolution.get()?.url)
+	}
+
 	fn pkg_fmt(&self) -> PkgFmt {
 		self.resolution.get().unwrap().pkg_fmt
 	}

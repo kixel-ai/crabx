@@ -148,10 +148,11 @@ or redirect that downloads from a different GitHub repository fails, as does a G
 CDN URL (`release-assets.githubusercontent.com`) that no `github.com` release URL redirected
 to directly. A crate whose `repository` is not on GitHub, or redirects into it, may serve releases
 from GitHub only when its own `pkg-url` names that repository itself, not through `{ repo }`. A crate with no `repository` whose
-`pkg-url` names a GitHub release is attested in that repository. A `pkg-url` through
-`releases/latest/download` serves whichever release is newest, so its archive counts as the
-requested version's only when the release it redirects to is tagged with that version (such as
-`v1.2.3` or `tool-v1.2.3`); otherwise it is no usable prebuilt binary. The verified result
+`pkg-url` names a GitHub release is attested in that repository. A GitHub release
+archive counts as the requested version's only when the release it comes from, after any
+redirect, is tagged with that version (such as `v1.2.3` or `tool-v1.2.3`); one from
+`releases/latest/download` or a rolling tag like `nightly` that holds another version is no
+usable prebuilt binary. The verified result
 stays with the cached entry; a pinned, cached invocation makes no network request and
 requires neither Cargo nor GitHub's CLI.
 

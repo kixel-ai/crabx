@@ -267,6 +267,15 @@ impl Package<'_> {
 		fetcher: &dyn Fetcher,
 		redirects: &origin::Redirects,
 	) -> Result<Option<Record>> {
+		// A GitHub release tagged for another version, as a `releases/latest/download` URL or a
+		// rolling tag like `nightly` may serve, is not this version's archive. Checked before the
+		// download, as discovery's request already followed the redirects.
+		if !fetcher.is_third_party()
+			&& let Some(url) = fetcher.url()
+			&& origin::other_release(&origin::asset(url, redirects)?, &self.version)?
+		{
+			return Ok(None);
+		}
 		let mut staged = tempfile::NamedTempFile::new_in(stage)?;
 		fetcher.download(staged.as_file_mut()).await?;
 		// quickinstall's archive is only ever minisign-checked; its releases carry no GitHub attestation.
@@ -275,11 +284,6 @@ impl Package<'_> {
 		} else {
 			let receipt = fetcher.receipt().context("missing archive digest")?;
 			let origin = origin::resolve(receipt, redirects)?;
-			// A `releases/latest/download` URL serves the newest release, which may be another
-			// version than this one, so it isn't this version's archive unless its tag says so.
-			if origin::floating(&receipt.url)? && !origin::names(&origin.asset, &self.version)? {
-				return Ok(None);
-			}
 			trust::verify(
 				receipt,
 				trust::Subject {
@@ -783,6 +787,9 @@ mod tests {
 		fn receipt(&self) -> Option<&fetchers::Receipt> {
 			self.receipt.as_ref()
 		}
+		fn url(&self) -> Option<&reqwest::Url> {
+			self.receipt.as_ref().map(|receipt| &receipt.url)
+		}
 		fn pkg_fmt(&self) -> binstalk::manifests::cargo_toml_binstall::PkgFmt {
 			binstalk::manifests::cargo_toml_binstall::PkgFmt::Tgz
 		}
@@ -811,6 +818,11 @@ mod tests {
 
 	/// Install `fetcher`'s release of `tool`, returning the staging directory and the result.
 	fn install(fetcher: Fake) -> (tempfile::TempDir, Result<Option<Record>>) {
+		install_redirected(fetcher, &origin::Redirects::default())
+	}
+
+	/// Install `fetcher`'s release of `tool@1.0.0`, whose requests followed `redirects`.
+	fn install_redirected(fetcher: Fake, redirects: &origin::Redirects) -> (tempfile::TempDir, Result<Option<Record>>) {
 		let stage = tempfile::tempdir().unwrap();
 		fs::create_dir(stage.path().join("bin")).unwrap();
 		let ratchet = crate::ratchet::Ratchet {
@@ -826,12 +838,9 @@ mod tests {
 			meta: PkgMeta::default(),
 			bins: vec![("tool".into(), true)],
 		};
-		let result = network::runtime().unwrap().block_on(package.install(
-			stage.path(),
-			"tool",
-			&fetcher,
-			&origin::Redirects::default(),
-		));
+		let result = network::runtime()
+			.unwrap()
+			.block_on(package.install(stage.path(), "tool", &fetcher, redirects));
 		(stage, result)
 	}
 
@@ -901,14 +910,27 @@ mod tests {
 			"{error}"
 		);
 		assert!(!unpacked(stage.path()));
-		// A latest URL that resolved to no release of this version is not its archive.
-		let latest = (
-			"https://github.com/a/b/releases/latest/download/tool.tgz",
-			Some("https://github.com/a/b"),
-		);
-		let (stage, record) = install(fake(false, true, Some(latest)));
+		// A latest URL is the release it redirects to: another version's is not this one's archive,
+		// and is never downloaded, while this version's goes on to its proofs.
+		let latest = "https://github.com/c/d/releases/latest/download/tool.tgz";
+		let redirected = |tag: &str| {
+			let redirects = origin::Redirects::default();
+			let hop = format!("https://github.com/c/d/releases/download/{tag}/tool.tgz");
+			redirects.record(&latest.parse().unwrap(), vec![hop.parse().unwrap()]);
+			install_redirected(
+				fake(false, true, Some((latest, Some("https://github.com/a/b")))),
+				&redirects,
+			)
+		};
+		let (stage, record) = redirected("v2.0.0");
 		assert!(record.unwrap().is_none());
 		assert!(!unpacked(stage.path()));
+		let (_, result) = redirected("v1.0.0");
+		let error = format!("{:#}", result.unwrap_err());
+		assert!(
+			error.contains("the archive comes from GitHub repository c/d"),
+			"{error}"
+		);
 		let (stage, result) = install(fake(false, true, None));
 		assert!(result.is_err());
 		assert!(!unpacked(stage.path()));
