@@ -700,7 +700,8 @@ def main():
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             print(f"skipped={json.dumps(ruled_out)}", file=output)
     elif mode == "verify":
-        verify(json.loads(os.environ["RELEASES"]))
+        # The plan job outputs the releases as a matrix.
+        verify(json.loads(os.environ["RELEASES"])["include"])
     elif mode == "inventory":
         found = inventory(json.loads(os.environ["ITEM"]))
         # A fresh directory, so nothing left from an earlier step is mistaken for a download.

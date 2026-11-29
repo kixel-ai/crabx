@@ -748,6 +748,9 @@ class Pipeline(unittest.TestCase):
             verify([ITEM, other], jobs)
         with self.assertRaisesRegex(ValueError, "did not succeed"):
             verify([ITEM], jobs[1:])
+        # The workflow passes the plan's `releases` output, a matrix.
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/demo", "GITHUB_RUN_ID": "9", "RELEASES": json.dumps({"include": [ITEM]})}), patch.object(p.sys, "argv", ["pipeline.py", "verify"]), patch.object(p, "run", return_value=json.dumps([{"jobs": jobs}])):
+            p.main()
 
     def test_a_backfill_past_the_matrix_limit_fails(self):
         items = [{**ITEM, "version": f"1.0.{n}"} for n in range(256 // len(p.TARGETS) + 1)]
