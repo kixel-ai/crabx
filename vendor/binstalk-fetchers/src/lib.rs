@@ -29,7 +29,9 @@ pub use fetch_context::FetchContext;
 use gh_crate_meta::hosting::RepositoryHost;
 
 #[derive(Debug, ThisError)]
-#[error("Invalid pkg-url {pkg_url} for {crate_name}@{version} on {target}: {reason}")]
+#[error(
+	"Invalid pkg-url {pkg_url} for {crate_name}@{version} on {target}: {reason}; use --build to compile explicitly"
+)]
 pub struct InvalidPkgFmtError {
 	pub crate_name: CompactString,
 	pub version: CompactString,
@@ -51,6 +53,9 @@ pub enum FetchError {
 	#[error("Failed to render template: {0}")]
 	#[diagnostic(transparent)]
 	TemplateRender(#[from] leon::RenderError),
+
+	#[error("invalid pkg-url; use --build to compile explicitly")]
+	InvalidPkgUrl(#[source] Box<FetchError>),
 
 	#[error("GitHub API request failed: {0}")]
 	GhApi(#[from] GhApiError),

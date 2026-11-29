@@ -157,6 +157,17 @@ async fn fetch(
 	);
 	// An authenticated fallback uses the same REST quota as attestation checks.
 	gh.set_only_use_restful_api();
+	fetch_package(stage, &package, quickinstall, client, gh, &redirects).await
+}
+
+async fn fetch_package(
+	stage: &Path,
+	package: &Package<'_>,
+	quickinstall: bool,
+	client: remote::Client,
+	gh: GhApiClient,
+	redirects: &origin::Redirects,
+) -> Result<Option<Record>> {
 	let context = Arc::new(FetchContext::default());
 	let data = Arc::new(Data::new(
 		package.name.as_str().into(),
@@ -240,11 +251,11 @@ async fn fetch(
 		)
 		.await
 		.context("release discovery timed out")?;
-		let found = found?.with_context(|| format!("look up {name}'s {} release", fetcher.target()))?;
+		let found = found?.with_context(|| format!("look up {}'s {} release", package.name, fetcher.target()))?;
 		if !found {
 			continue;
 		}
-		if let Some(record) = package.install(stage, &name, fetcher.as_ref(), &redirects).await? {
+		if let Some(record) = package.install(stage, &name, fetcher.as_ref(), redirects).await? {
 			return Ok(Some(record));
 		}
 	}
@@ -610,21 +621,23 @@ mod tests {
 		}
 	}
 
+	fn elf(machine: u16, second: u32) -> Vec<u8> {
+		// A 64-bit little-endian header with two program headers at offset 64, 56 bytes each.
+		let mut bytes = vec![0u8; 64 + 2 * 56];
+		bytes[..6].copy_from_slice(b"\x7fELF\x02\x01");
+		bytes[0x12..0x14].copy_from_slice(&machine.to_le_bytes());
+		bytes[0x20..0x28].copy_from_slice(&64u64.to_le_bytes());
+		bytes[0x36..0x38].copy_from_slice(&56u16.to_le_bytes());
+		bytes[0x38..0x3a].copy_from_slice(&2u16.to_le_bytes());
+		bytes[64..68].copy_from_slice(&1u32.to_le_bytes());
+		bytes[120..124].copy_from_slice(&second.to_le_bytes());
+		bytes
+	}
+
 	#[test]
 	fn only_dynamic_elf_names_an_interpreter() {
 		let temp = tempfile::tempdir().unwrap();
-		// A 64-bit little-endian header with two program headers at offset 64, 56 bytes each.
-		let elf = |second: u32| {
-			let mut bytes = vec![0u8; 64 + 2 * 56];
-			bytes[..6].copy_from_slice(b"\x7fELF\x02\x01");
-			bytes[0x12..0x14].copy_from_slice(&62u16.to_le_bytes());
-			bytes[0x20..0x28].copy_from_slice(&64u64.to_le_bytes());
-			bytes[0x36..0x38].copy_from_slice(&56u16.to_le_bytes());
-			bytes[0x38..0x3a].copy_from_slice(&2u16.to_le_bytes());
-			bytes[64..68].copy_from_slice(&1u32.to_le_bytes());
-			bytes[120..124].copy_from_slice(&second.to_le_bytes());
-			bytes
-		};
+		let elf = |second| elf(62, second);
 		let path = temp.path().join("bin");
 		let musl = "x86_64-unknown-linux-musl";
 		fs::write(&path, elf(3)).unwrap();
@@ -654,6 +667,115 @@ mod tests {
 			// This test binary links glibc dynamically.
 			assert!(elf_interpreter(&std::env::current_exe().unwrap(), binstalk::TARGET).unwrap());
 		}
+	}
+
+	#[test]
+	#[cfg(all(
+		target_os = "linux",
+		target_env = "gnu",
+		any(target_arch = "aarch64", target_arch = "x86_64")
+	))]
+	fn malformed_gnu_pkg_url_stops_before_musl_install() {
+		use binstalk_types::cargo_toml_binstall::Meta;
+		use std::cell::Cell;
+		use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+		crate::network::runtime().unwrap().block_on(async {
+			let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+			let address = listener.local_addr().unwrap();
+			let gnu = binstalk::TARGET;
+			let musl = gnu.replace("-gnu", "-musl");
+			let machine = if cfg!(target_arch = "aarch64") { 183 } else { 62 };
+			let binary = elf(machine, 1);
+			let requests = Cell::new(0);
+			let server = async {
+				loop {
+					let (mut stream, _) = listener.accept().await.unwrap();
+					requests.set(requests.get() + 1);
+					let mut request = Vec::new();
+					while !request.ends_with(b"\r\n\r\n") {
+						request.push(stream.read_u8().await.unwrap());
+					}
+					assert!(request.starts_with(format!("GET /{musl} HTTP/1.1\r\n").as_bytes()));
+					let headers = format!(
+						"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+						binary.len()
+					);
+					stream.write_all(headers.as_bytes()).await.unwrap();
+					stream.write_all(&binary).await.unwrap();
+				}
+			};
+			let install = async {
+				let redirects = origin::Redirects::default();
+				let builder = download_builder(&redirects).https_only(false).no_proxy();
+				let client =
+					remote::Client::from_builder(builder, 1000.try_into().unwrap(), 100.try_into().unwrap()).unwrap();
+				let gh = GhApiClient::new(client.clone(), None);
+				let manifest = format!(
+					r#"
+[package]
+name = "fixture"
+version = "1.0.0"
+edition = "2024"
+
+[package.metadata.binstall.overrides.{musl}]
+pkg-fmt = "bin"
+pkg-url = "http://{address}/{{ target }}"
+"#
+				);
+				for suffix in [None, Some(".tgz"), Some("")] {
+					let toml = match suffix {
+						None => manifest.clone(),
+						Some(suffix) => format!(
+							r#"{manifest}
+[package.metadata.binstall.overrides.{gnu}]
+pkg-url = "http://{address}/{{ target-lib }}{suffix}"
+"#
+						),
+					};
+					let stage = tempfile::tempdir().unwrap();
+					fs::create_dir(stage.path().join("bin")).unwrap();
+					let manifest = cargo_toml::Manifest::<Meta>::from_slice_with_metadata(toml.as_bytes())
+						.unwrap()
+						.package
+						.unwrap();
+					let ratchet = Ratchet {
+						dir: stage.path().join("trust"),
+						name: manifest.name.clone(),
+						caches: vec![],
+					};
+					let package = Package {
+						ratchet: &ratchet,
+						version: manifest.version().clone(),
+						repository: None,
+						name: manifest.name,
+						meta: manifest.metadata.unwrap().binstall.unwrap(),
+						bins: vec![("fixture".into(), true)],
+					};
+					let result =
+						fetch_package(stage.path(), &package, false, client.clone(), gh.clone(), &redirects).await;
+					let installed = stage.path().join("bin/fixture");
+					if suffix.is_some() {
+						let error = match result {
+							Err(error) => format!("{error:#}"),
+							Ok(_) => panic!("malformed GNU pkg-url did not stop discovery"),
+						};
+						for expected in ["fixture", gnu, "target-lib", "--build"] {
+							assert!(error.contains(expected), "{error}");
+						}
+						assert!(!installed.exists());
+					} else {
+						assert!(result.unwrap().is_some());
+						assert_eq!(fs::read(installed).unwrap(), binary);
+					}
+				}
+			};
+			tokio::select! {
+				() = install => (),
+				() = server => unreachable!(),
+			}
+			assert_eq!(requests.get(), 1);
+		});
 	}
 
 	#[test]
