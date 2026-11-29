@@ -547,6 +547,9 @@ class Pipeline(unittest.TestCase):
             ("not a string", gate + "compile_error!(5);", None),
             ("unknown macro", gate + "compile_error!(nope!());", None),
             ("type error too", gate + 'compile_error!("no");\nfn f() -> u8 { "" }', None),
+            # rustc goes on past the call, so the rest of the crate must compile on the ruled-out target.
+            ("ungated platform code", gate + 'compile_error!("no");\nuse std::os::windows::ffi::OsStrExt;', None),
+            ("gated platform code", gate + 'compile_error!("no");\n#[cfg(any())]\nmod platform { pub fn run() { let _: u8 = ""; } }\nfn f() {\n    #[cfg(any())]\n    platform::run();\n}', ["no"]),
             ("dependency macro", gate + "dep::no!();", None),
         ):
             with self.subTest(case), tempfile.TemporaryDirectory() as tmp:
@@ -597,6 +600,9 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(record["messages"][:2], ["two lines", "(no message)"])
         self.assertEqual(len(record["messages"][2]), p.MAX_SKIP_MESSAGE)
         self.assertTrue(p.valid_skip(record))
+        # What a build writes always passes the check the publish job makes.
+        for message in ("a\x1b[31mb", "soft\u00adhyphen", "zero\u200bwidth", "\U0001f468\u200d\U0001f469", "no\u00a0break", "\ud800", "tab\tand\r\nnewline", "\u2028"):
+            self.assertTrue(p.valid_skip(p.skip_record(ITEM, "x86_64-pc-windows-msvc", [message])), repr(message))
         for case, change in (
             ("extra key", {"extra": 1}), ("newline", {"messages": ["a\nb"]}), ("empty", {"messages": [""]}), ("none", {"messages": []}),
             ("long", {"messages": ["x" * 301]}), ("many", {"messages": ["x"] * 9}), ("not text", {"messages": [5]}), ("not a list", {"messages": "x"}),
@@ -669,7 +675,7 @@ class Pipeline(unittest.TestCase):
         # The next version of the crate has its own release, whose targets are all planned.
         self.assertEqual(p.skipped_targets({"body": None}, ITEM), set())
 
-    def publishing(self, item, assets, body, archives, skips):
+    def publishing(self, item, assets, body, archives, skips, latest=False):
         """Run publish() in a directory of this run's archives, and return the uploads and the PATCH body, if any."""
         cwd = os.getcwd()
         with tempfile.TemporaryDirectory() as tmp:
@@ -682,6 +688,8 @@ class Pipeline(unittest.TestCase):
                 calls = []
                 def api(path, **kwargs):
                     calls.append((path, kwargs))
+                    if path == "releases/latest":
+                        return {"id": 7 if latest else 99}
                     return {"id": 7, "body": body} if path.startswith("releases/tags/") else {"id": 7, "body": None}
                 listing = [[{"name": p.asset(item, t)} for t in assets]]
                 with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/demo"}), patch.object(p, "tag", return_value=item["tag"]), patch.object(p, "api", side_effect=api), patch.object(p, "run", return_value=json.dumps(listing)) as run:
@@ -700,8 +708,12 @@ class Pipeline(unittest.TestCase):
         theirs = p.skip_record(other, "x86_64-apple-darwin", ["theirs"])
         body = self.release_body([theirs], "Hand-written notes.\n")
         item = self.skip_item(others + windows)
-        uploads, patched, _ = self.publishing(item, [], body, others, {t: ["no windows"] for t in windows})
+        uploads, patched, calls = self.publishing(item, [], body, others, {t: ["no windows"] for t in windows})
         self.assertEqual(sorted(uploads), sorted(p.asset(item, t) for t in others))
+        # Backfilling an old release's body neither makes it the latest, nor demotes the latest.
+        self.assertEqual([kwargs["data"]["make_latest"] for _, kwargs in calls if kwargs.get("method") == "PATCH"], ["false"])
+        *_, calls = self.publishing(item, [], body, others, {t: ["no windows"] for t in windows}, latest=True)
+        self.assertEqual([kwargs["data"]["make_latest"] for _, kwargs in calls if kwargs.get("method") == "PATCH"], ["true"])
         kept, records = p.split_body(patched[0], "t")
         self.assertEqual(kept, ["Hand-written notes.", ""])
         self.assertEqual(records, [theirs] + [p.skip_record(item, t, ["no windows"]) for t in windows])

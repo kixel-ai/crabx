@@ -323,7 +323,8 @@ def skipped(stdout, stderr, name, package_id, root, package_dir):
 
 def one_line(message):
     """A compile_error! message as a skip record holds it: on one line and bounded."""
-    message = " ".join(message.split()) or "(no message)"
+    # A control, format, or non-ASCII space character would fail the record's own check.
+    message = " ".join("".join(c if c.isprintable() else " " for c in message).split()) or "(no message)"
     return message if len(message) <= MAX_SKIP_MESSAGE else message[: MAX_SKIP_MESSAGE - 1] + "…"
 
 
@@ -631,7 +632,9 @@ def publish(item):
         update += ("\n\n" if update else "") + "\n".join(skip_section(records))
     if len(update) > MAX_BODY:
         raise ValueError(f"release {name}'s body would pass {MAX_BODY} characters with its skipped targets")
-    api(f"releases/{release['id']}", data={"body": update}, method="PATCH")
+    # Updating a release can make it the latest, so keep whichever one is.
+    latest = api("releases/latest", missing=True)
+    api(f"releases/{release['id']}", data={"body": update, "make_latest": "true" if latest and latest["id"] == release["id"] else "false"}, method="PATCH")
 
 
 def provenance(item):

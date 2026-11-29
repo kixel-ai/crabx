@@ -65,11 +65,20 @@ never collide with the release's.
 ## Targets a crate rules out
 
 A crate that doesn't support a target says so in its own source with a target-gated
-`compile_error!`, and needs no pipeline config:
+`compile_error!`, and needs no pipeline config. rustc goes on past the call, so everything
+the target lacks must be gated out too, or its errors fail the build instead:
 
 ```rust
 #[cfg(windows)]
 compile_error!("my-tool uses Unix-only APIs and does not support Windows");
+
+#[cfg(unix)]
+mod unix; // the code that uses `std::os::unix`
+
+fn main() {
+    #[cfg(unix)]
+    unix::run();
+}
 ```
 
 The pipeline skips a target only when its build fails on that crate's `compile_error!`
