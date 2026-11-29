@@ -16,6 +16,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       builds: ${{ steps.plan.outputs.builds }}
+      releases: ${{ steps.plan.outputs.releases }}
     steps:
       - name: Require a public repository
         env:
@@ -60,3 +61,30 @@ jobs:
       builds: ${{ needs.plan.outputs.builds }}
       # The pipeline's real build may share this run and upload the same artifact names.
       upload: false
+
+  # A build that skips its target succeeds, so this job checks that each crate still has an archive.
+  verify:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # Read new job identity fields through JSON until actionlint knows their types.
+      - id: identity
+        env:
+          JOB: ${{ toJSON(job) }}
+        shell: bash
+        run: |
+          for field in workflow_repository workflow_sha; do
+            value=$(jq -er --arg field "$field" '.[$field] | select(type == "string" and length > 0)' <<< "$JOB")
+            echo "$field=$value" >> "$GITHUB_OUTPUT"
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.identity.outputs.workflow_repository }}
+          ref: ${{ steps.identity.outputs.workflow_sha }}
+          path: .crabx
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASES: ${{ needs.plan.outputs.releases }}
+        run: python3 .crabx/pipeline/pipeline.py verify
