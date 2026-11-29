@@ -267,25 +267,38 @@ impl Package<'_> {
 		fetcher: &dyn Fetcher,
 		redirects: &origin::Redirects,
 	) -> Result<Option<Record>> {
+		// quickinstall's archive is only ever minisign-checked; its releases carry no GitHub attestation.
+		// An author archive is bound to its origin before the download, as discovery's request
+		// already followed its redirects, so a conflict is an error before anything else.
+		let origin = if fetcher.is_third_party() {
+			None
+		} else {
+			let origin = origin::resolve(&fetcher.source().context("missing archive origin")?, redirects)?;
+			// A GitHub release tagged for another version, as a `releases/latest/download` URL or a
+			// rolling tag like `nightly` may serve, is not this version's archive.
+			if origin::other_release(&origin.asset, &self.version)? {
+				return Ok(None);
+			}
+			Some(origin)
+		};
 		let mut staged = tempfile::NamedTempFile::new_in(stage)?;
 		fetcher.download(staged.as_file_mut()).await?;
-		// quickinstall's archive is only ever minisign-checked; its releases carry no GitHub attestation.
-		let source = if fetcher.is_third_party() {
-			"quickinstall".to_owned()
-		} else {
-			let receipt = fetcher.receipt().context("missing archive digest")?;
-			let origin = origin::resolve(receipt, redirects)?;
-			trust::verify(
-				receipt,
-				trust::Subject {
-					name: &self.name,
-					version: &self.version,
-					repo: origin.repo,
-					asset: origin.asset,
-				},
-				stage,
-			)
-			.await?
+		let source = match origin {
+			None => "quickinstall".to_owned(),
+			Some(origin) => {
+				let receipt = fetcher.receipt().context("missing archive digest")?;
+				trust::verify(
+					receipt,
+					trust::Subject {
+						name: &self.name,
+						version: &self.version,
+						repo: origin.repo,
+						asset: origin.asset,
+					},
+					stage,
+				)
+				.await?
+			}
 		};
 		if crate::ratchet::attested(&source) {
 			self.ratchet.activate()?;
@@ -778,6 +791,9 @@ mod tests {
 		fn receipt(&self) -> Option<&fetchers::Receipt> {
 			self.receipt.as_ref()
 		}
+		fn source(&self) -> Option<fetchers::Source> {
+			self.receipt.as_ref().map(|receipt| receipt.source.clone())
+		}
 		fn pkg_fmt(&self) -> binstalk::manifests::cargo_toml_binstall::PkgFmt {
 			binstalk::manifests::cargo_toml_binstall::PkgFmt::Tgz
 		}
@@ -806,6 +822,11 @@ mod tests {
 
 	/// Install `fetcher`'s release of `tool`, returning the staging directory and the result.
 	fn install(fetcher: Fake) -> (tempfile::TempDir, Result<Option<Record>>) {
+		install_redirected(fetcher, &origin::Redirects::default())
+	}
+
+	/// Install `fetcher`'s release of `tool@1.0.0`, whose requests followed `redirects`.
+	fn install_redirected(fetcher: Fake, redirects: &origin::Redirects) -> (tempfile::TempDir, Result<Option<Record>>) {
 		let stage = tempfile::tempdir().unwrap();
 		fs::create_dir(stage.path().join("bin")).unwrap();
 		let ratchet = crate::ratchet::Ratchet {
@@ -821,12 +842,9 @@ mod tests {
 			meta: PkgMeta::default(),
 			bins: vec![("tool".into(), true)],
 		};
-		let result = network::runtime().unwrap().block_on(package.install(
-			stage.path(),
-			"tool",
-			&fetcher,
-			&origin::Redirects::default(),
-		));
+		let result = network::runtime()
+			.unwrap()
+			.block_on(package.install(stage.path(), "tool", &fetcher, redirects));
 		(stage, result)
 	}
 
@@ -842,10 +860,12 @@ mod tests {
 			signed,
 			third_party,
 			receipt: receipt.map(|(url, repository)| fetchers::Receipt {
-				declared: repository.map(str::to_owned),
-				repository: repository.map(str::to_owned),
-				explicit: true,
-				url: url.parse().unwrap(),
+				source: fetchers::Source {
+					declared: repository.map(str::to_owned),
+					repository: repository.map(str::to_owned),
+					explicit: true,
+					url: url.parse().unwrap(),
+				},
 				sha256: [0; 32],
 			}),
 			target: Arc::new(TargetData {
@@ -896,6 +916,28 @@ mod tests {
 			"{error}"
 		);
 		assert!(!unpacked(stage.path()));
+		// A latest URL is the release it redirects to: another version's is not this one's archive,
+		// and is never downloaded, while this version's goes on to its proofs. Either way, an origin
+		// conflict is an error first, never a reason to look elsewhere.
+		let latest = "https://github.com/c/d/releases/latest/download/tool.tgz";
+		let redirected = |tag: &str, repository: &str| {
+			let redirects = origin::Redirects::default();
+			let hop = format!("https://github.com/c/d/releases/download/{tag}/tool.tgz");
+			redirects.record(&latest.parse().unwrap(), vec![hop.parse().unwrap()]);
+			install_redirected(fake(false, true, Some((latest, Some(repository)))), &redirects)
+		};
+		let (stage, record) = redirected("v2.0.0", "https://github.com/c/d");
+		assert!(record.unwrap().is_none());
+		assert!(!unpacked(stage.path()));
+		for tag in ["v2.0.0", "v1.0.0"] {
+			let (stage, result) = redirected(tag, "https://github.com/a/b");
+			let error = format!("{:#}", result.unwrap_err());
+			assert!(
+				error.contains("the archive comes from GitHub repository c/d"),
+				"{error}"
+			);
+			assert!(!unpacked(stage.path()));
+		}
 		let (stage, result) = install(fake(false, true, None));
 		assert!(result.is_err());
 		assert!(!unpacked(stage.path()));

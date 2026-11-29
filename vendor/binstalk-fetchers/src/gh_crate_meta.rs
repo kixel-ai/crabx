@@ -318,16 +318,7 @@ impl super::Fetcher for GhCrateMeta {
 			}
 			self.receipt
 				.set(crate::fetchers::Receipt {
-					declared: self.data.repo.clone(),
-					repository: resolved.repo.clone(),
-					// `{ repo }` expands to the redirect-resolved repository, so it names nothing itself.
-					explicit: self
-						.target_data
-						.meta
-						.pkg_url
-						.as_deref()
-						.is_some_and(|url| Template::parse(url).is_ok_and(|template| !template.has_key("repo"))),
-					url: resolved.url.clone(),
+					source: self.source().expect("download follows discovery"),
 					sha256: data_verifier.digest.finalize().into(),
 				})
 				.expect("download is called once");
@@ -339,6 +330,22 @@ impl super::Fetcher for GhCrateMeta {
 
 	fn receipt(&self) -> Option<&crate::fetchers::Receipt> {
 		self.receipt.get()
+	}
+
+	fn source(&self) -> Option<crate::fetchers::Source> {
+		let resolved = self.resolution.get()?;
+		Some(crate::fetchers::Source {
+			declared: self.data.repo.clone(),
+			repository: resolved.repo.clone(),
+			// `{ repo }` expands to the redirect-resolved repository, so it names nothing itself.
+			explicit: self
+				.target_data
+				.meta
+				.pkg_url
+				.as_deref()
+				.is_some_and(|url| Template::parse(url).is_ok_and(|template| !template.has_key("repo"))),
+			url: resolved.url.clone(),
+		})
 	}
 
 	fn pkg_fmt(&self) -> PkgFmt {

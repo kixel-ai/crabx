@@ -36,9 +36,12 @@ jobs:
             echo "$field=$value" >> "$GITHUB_OUTPUT"
           done
       # Cargo reads workspace members in submodules, as the build's checkout fetches them.
+      # The caller sits beside crabx's checkout, not around it, as a glob in the caller's
+      # workspace members would otherwise take in crabx's own workspace.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          path: source
           submodules: recursive
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,7 +50,8 @@ jobs:
           path: .crabx
           persist-credentials: false
       - id: plan
-        run: python3 .crabx/pipeline/pipeline.py dry-run
+        run: python3 ../.crabx/pipeline/pipeline.py dry-run
+        working-directory: source
 
   build:
     needs: plan

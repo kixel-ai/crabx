@@ -33,7 +33,8 @@ impl Caller {
 			dir: std::env::current_dir().context("read the current directory")?,
 			cargo: std::env::var_os("CARGO"),
 			cargo_home: std::env::var_os("CARGO_HOME"),
-			target_dir: std::env::var_os("CARGO_TARGET_DIR"),
+			// Cargo reads `build.target-dir` from CARGO_BUILD_TARGET_DIR when CARGO_TARGET_DIR is unset.
+			target_dir: std::env::var_os("CARGO_TARGET_DIR").or_else(|| std::env::var_os("CARGO_BUILD_TARGET_DIR")),
 			path: std::env::var_os("PATH"),
 			home: directories::BaseDirs::new().map(|base| base.home_dir().to_owned()),
 			refused: std::env::var_os(REFUSED),
@@ -41,7 +42,7 @@ impl Caller {
 	}
 }
 
-/// CARGO, CARGO_HOME, CARGO_TARGET_DIR, and PATH resolved against the caller's directory, and
+/// CARGO, CARGO_HOME, Cargo's target directory, and PATH resolved against the caller's directory, and
 /// checked to load no configuration or build output a checkout could have written.
 #[derive(Debug)]
 pub struct Toolchain {
@@ -105,7 +106,7 @@ impl Toolchain {
 			if let Some(target_dir) = &target_dir {
 				ensure!(
 					!inside(target_dir, &checkout),
-					"CARGO_TARGET_DIR {} is inside the checkout {}, whose build output Cargo could reuse; set it outside or unset it",
+					"Cargo's target directory {} is inside the checkout {}, whose build output Cargo could reuse; set CARGO_TARGET_DIR outside it, or unset it and CARGO_BUILD_TARGET_DIR",
 					target_dir.display(),
 					checkout.display()
 				);

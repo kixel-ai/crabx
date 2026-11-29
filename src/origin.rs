@@ -4,9 +4,10 @@
 //! (through `pkg-url`, a repository redirect, or an archive redirect) would read as unattested
 //! there. Any disagreement between those origins is an error, never a guess.
 
-use crate::fetchers::Receipt;
+use crate::fetchers::Source;
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{Url, redirect::Policy};
+use semver::Version;
 use std::{
 	collections::{BTreeMap, BTreeSet, HashMap},
 	sync::{Arc, Mutex},
@@ -42,6 +43,17 @@ impl Redirects {
 			.map(|chains| chains.iter().cloned().collect())
 			.unwrap_or_default()
 	}
+
+	/// Record that a request for `start` followed `hops`, as `policy` does.
+	#[cfg(test)]
+	pub fn record(&self, start: &Url, hops: Vec<Url>) {
+		self.0
+			.lock()
+			.unwrap()
+			.entry(unfragmented(start.clone()))
+			.or_default()
+			.insert(hops);
+	}
 }
 
 // A request's redirect chain starts at its URL without the fragment, which is never sent.
@@ -59,18 +71,18 @@ pub struct Origin {
 	pub asset: Url,
 }
 
-/// Find `receipt`'s origin. A conflicting or ambiguous GitHub origin is an error.
-pub fn resolve(receipt: &Receipt, redirects: &Redirects) -> Result<Origin> {
-	let chains = redirects.chains(&receipt.url);
+/// Find `source`'s origin. A conflicting or ambiguous GitHub origin is an error.
+pub fn resolve(source: &Source, redirects: &Redirects) -> Result<Origin> {
+	let chains = redirects.chains(&source.url);
 	Ok(Origin {
 		repo: origin(
-			receipt.declared.as_deref(),
-			receipt.repository.as_deref(),
-			receipt.explicit,
-			&receipt.url,
+			source.declared.as_deref(),
+			source.repository.as_deref(),
+			source.explicit,
+			&source.url,
 			&chains,
 		)?,
-		asset: release_asset(&receipt.url, &chains)?,
+		asset: release_asset(&source.url, &chains)?,
 	})
 }
 
@@ -117,6 +129,32 @@ fn release_asset(url: &Url, chains: &[Vec<Url>]) -> Result<Url> {
 		"the archive's redirects lead to several GitHub releases"
 	);
 	Ok(found.into_values().next().unwrap_or(url).clone())
+}
+
+/// Whether `asset` is a GitHub release asset whose tag names another release than `version`. The
+/// tag's version is the rest of the tag from the first place, after an optional prefix ending in a
+/// separator or a `v`, as in `v1.2.3` or `tool-v1.2.3`, where the rest parses as SemVer, so a
+/// version inside another's build metadata is never taken. Build metadata may be left off the tag.
+pub fn other_release(asset: &Url, version: &Version) -> Result<bool> {
+	let Some((_, tag)) = release(asset)? else {
+		return Ok(false);
+	};
+	let separator = |c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '+';
+	let found = tag.char_indices().find_map(|(i, c)| {
+		let prefix = &tag[..i];
+		let starts = match prefix.strip_suffix(['v', 'V']) {
+			Some(rest) => rest.is_empty() || rest.ends_with(separator),
+			None => prefix.is_empty() || prefix.ends_with(separator),
+		};
+		(starts && c.is_ascii_digit())
+			.then(|| Version::parse(&tag[i..]).ok())
+			.flatten()
+	});
+	let unbuilt = Version {
+		build: semver::BuildMetadata::EMPTY,
+		..version.clone()
+	};
+	Ok(!found.is_some_and(|found| found == *version || (found.build.is_empty() && found == unbuilt)))
 }
 
 /// The `(repository, tag)` of a GitHub release asset URL, and none for any other URL.
@@ -307,6 +345,62 @@ mod tests {
 			asset(&latest, &[vec![tagged.clone()], vec![query], vec![encoded]]),
 			tagged
 		);
+	}
+
+	#[test]
+	fn a_release_asset_must_name_the_version() {
+		let version = Version::new(1, 2, 3);
+		let other = |tag: &str| {
+			other_release(
+				&url(&format!("https://github.com/a/b/releases/download/{tag}/tool.tgz")),
+				&version,
+			)
+			.unwrap()
+		};
+		for tag in [
+			"1.2.3",
+			"v1.2.3",
+			"V1.2.3",
+			"tool-v1.2.3",
+			"tool-1.2.3",
+			"tool@1.2.3",
+			"tool%2Dv1.2.3",
+		] {
+			assert!(!other(tag), "{tag}");
+		}
+		for tag in [
+			"1.2.4",
+			"v1.2.4",
+			"11.2.3",
+			"v11.2.3",
+			"1.1.2.3",
+			"nav1.2.3",
+			"1.2.3-rc.1",
+			"tool1.2.3",
+			"v2.0.0+1.2.3",
+			"v2.0.0+upstream-1.2.3",
+			"nightly",
+			"latest",
+		] {
+			assert!(other(tag), "{tag}");
+		}
+		// Build metadata may be left off the tag, but a tag's own must match.
+		let built = Version::parse("1.2.3+abc").unwrap();
+		let tagged = |tag: &str| url(&format!("https://github.com/a/b/releases/download/{tag}/tool.tgz"));
+		assert!(!other_release(&tagged("v1.2.3"), &built).unwrap());
+		assert!(!other_release(&tagged("v1.2.3+abc"), &built).unwrap());
+		assert!(other_release(&tagged("v1.2.3+def"), &built).unwrap());
+		assert!(other_release(&tagged("v1.2.3+abc"), &version).unwrap());
+		// A URL that names no release, such as one outside GitHub, is not bound to a tag.
+		assert!(!other_release(&url("https://example.com/v9/tool.tgz"), &version).unwrap());
+		// A latest URL is checked by the release its redirects lead to.
+		let latest = url("https://github.com/a/b/releases/latest/download/tool.tgz");
+		let redirects = Redirects::default();
+		redirects.record(
+			&latest,
+			vec![url("https://github.com/a/b/releases/download/v1.2.4/tool.tgz")],
+		);
+		assert!(other_release(&release_asset(&latest, &redirects.chains(&latest)).unwrap(), &version).unwrap());
 	}
 
 	#[test]
