@@ -128,7 +128,9 @@ jobs:
           PIPELINE_WORKFLOW: ${{ steps.identity.outputs.workflow_ref }}
           PIPELINE_SHA: ${{ steps.identity.outputs.workflow_sha }}
         run: python3 .crabx/pipeline/pipeline.py provenance
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      # A backfill of only skipped targets has no archive to attest.
+      - if: hashFiles('archives/*.tgz') != ''
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: archives/*.tgz
           predicate-type: https://slsa.dev/provenance/v1

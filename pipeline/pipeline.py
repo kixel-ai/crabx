@@ -12,6 +12,7 @@ import struct
 import subprocess
 import sys
 import tarfile
+import threading
 import tomllib
 import urllib.error
 import urllib.parse
@@ -38,13 +39,21 @@ RUNNER_ENV = {
 }
 # GitHub's largest release asset; no verified archive is staged past it.
 MAX_ASSET = 2 * 1024**3
+# A skipped target's record is shown in the release body, so it is small and single-line.
+# GitHub caps a release body at 125000 characters.
+MAX_SKIP_MESSAGES = 8
+MAX_SKIP_MESSAGE = 300
+MAX_SKIP_RECORD = 64 * 1024
+MAX_BODY = 100_000
+# The build step a skipped target runs after its build, which a dry run reads from the jobs API.
+SKIPPED_STEP = "Target skipped"
 
 
 def run(*args, cwd=None, env=None):
     return subprocess.check_output(args, cwd=cwd, env=env, text=True).strip()
 
 
-def request(url, data=None, missing=False):
+def request(url, data=None, missing=False, method=None):
     headers = {"User-Agent": "crabx-release-pipeline (github.com/kixel-ai/crabx)"}
     if url.startswith("https://api.github.com/"):
         headers["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
@@ -53,7 +62,7 @@ def request(url, data=None, missing=False):
     if body is not None:
         headers["Content-Type"] = "application/json"
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, body, headers), timeout=60) as response:
+        with urllib.request.urlopen(urllib.request.Request(url, body, headers, method=method), timeout=60) as response:
             return json.load(response)
     except urllib.error.HTTPError as error:
         if missing and error.code == 404:
@@ -75,9 +84,14 @@ def asset(item, target):
     return f"{safe(item['name'])}-{target}-v{safe(item['version'])}.tgz"
 
 
-def artifact(item, target):
-    """Name both a target's build job and the artifact it uploads."""
-    return f"crabx-{safe(item['name'])}@{safe(item['version'])}@{target}"
+def skip_asset(item, target):
+    """The record that takes an archive's place in a target's artifact when the crate rules the target out."""
+    return asset(item, target).removesuffix(".tgz") + ".skip.json"
+
+
+def artifact(item, target, prefix="crabx"):
+    """Name both a target's build job and the artifact it uploads; a dry run's jobs take another prefix."""
+    return f"{prefix}-{safe(item['name'])}@{safe(item['version'])}@{target}"
 
 
 def targets(item):
@@ -190,7 +204,9 @@ def discover():
             item["targets"] = [target for target, _ in TARGETS]
             if release is not None:
                 assets = run("gh", "api", "--paginate", f"repos/{os.environ['GITHUB_REPOSITORY']}/releases/{release['id']}/assets", "--jq", ".[].name").splitlines()
-                item["targets"] = [target for target, _ in TARGETS if asset(item, target) not in assets]
+                # A target the release lists as ruled out has no archive to fill.
+                ruled_out = skipped_targets(release, item)
+                item["targets"] = [target for target, _ in TARGETS if asset(item, target) not in assets and target not in ruled_out]
                 if not item["targets"]:
                     continue
             items.append(item)
@@ -235,7 +251,214 @@ def unpublished():
     return items
 
 
+# A call of rustc's `compile_error!`, as its diagnostic highlights it.
+COMPILE_ERROR = re.compile(r"(?:(?:::)?(?:std|core)::)?compile_error!\s*[(\[{]")
+
+
+def highlighted(span):
+    """The source text a diagnostic span highlights, possibly over several lines."""
+    lines = span["text"]
+    parts = [line["text"] for line in lines]
+    parts[-1] = parts[-1][: lines[-1]["highlight_end"] - 1]
+    parts[0] = parts[0][lines[0]["highlight_start"] - 1 :]
+    return "\n".join(parts)
+
+
+def rules_out(message, root, package_dir):
+    """Whether a diagnostic is the message of a valid `compile_error!` call in the package's own source."""
+    spans = message["spans"]
+    # A valid call carries no error code, label, or note. rustc highlights a malformed call's
+    # argument instead of the call, except `compile_error!()` and a second argument, whose
+    # message below stands in for them.
+    if len(spans) != 1 or not spans[0]["is_primary"] or message["children"] or message["code"] or message["message"] == "compile_error! takes 1 argument":
+        return False
+    if not COMPILE_ERROR.match(highlighted(spans[0])):
+        return False
+
+    def own(file):
+        # A path relative to the workspace root, or absolute, as rustc reports it. A package nested
+        # in the crate's directory, such as an internal path dependency, is not the crate itself.
+        path = Path(os.path.normpath(os.path.join(root, file)))
+        return path.is_relative_to(package_dir) and not any((parent / "Cargo.toml").is_file() for parent in path.parents if parent.is_relative_to(package_dir) and parent != package_dir)
+
+    # The call and every macro it expands from must be the package's own, so a dependency's
+    # macro or `#[derive]` calling `compile_error!` on the crate's behalf does not qualify.
+    span = spans[0]
+    while span:
+        expansion = span["expansion"]
+        if not own(span["file_name"]) or (expansion and (expansion["def_site_span"] is None or not own(expansion["def_site_span"]["file_name"]))):
+            return False
+        span = expansion["span"] if expansion else None
+    return True
+
+
+def skipped(stdout, stderr, name, package_id, root, package_dir):
+    """The `compile_error!` messages that rule a failed build's target out, or None when anything else went wrong."""
+    root, package_dir = os.path.normpath(root), Path(os.path.normpath(package_dir))
+    messages = []
+    finished = []
+    try:
+        for line in stdout:
+            event = json.loads(line)
+            if event["reason"] == "build-finished":
+                finished.append(event["success"])
+            elif event["reason"] == "compiler-message" and event["message"]["level"].startswith("error"):
+                message = event["message"]
+                # Every error must be the crate's own `compile_error!`, or rustc's summary of it. A
+                # build script is built for the runner, so its cfg says nothing about the target.
+                if event["package_id"] != package_id or "custom-build" in event["target"]["kind"]:
+                    return None
+                if rules_out(message, root, package_dir):
+                    messages.append(message["message"])
+                elif not message["message"].startswith("aborting due to"):
+                    return None
+    except (ValueError, KeyError, TypeError, IndexError):
+        return None
+    if finished != [False] or not messages:
+        return None
+    # A failure with no diagnostic, such as a build script, a linker, a resolver, or a crashed
+    # rustc, shows only in Cargo's output. The sole error it may show is this package failing.
+    # Cargo's cause block, as when rustc was killed after reporting; a warning may only mention it.
+    if "Caused by:" in stderr.splitlines():
+        return None
+    failed = re.compile(rf"error: could not compile `{re.escape(name)}` \([^)]*\) due to \d+ previous errors?(; \d+ warnings? emitted)?")
+    if any(line.startswith("error") and not failed.fullmatch(line) for line in stderr.splitlines()):
+        return None
+    return list(dict.fromkeys(messages))
+
+
+def one_line(message):
+    """A compile_error! message as a skip record holds it: on one line and bounded."""
+    # A control, format, or non-ASCII space character would fail the record's own check.
+    message = " ".join("".join(c if c.isprintable() else " " for c in message).split()) or "(no message)"
+    return message if len(message) <= MAX_SKIP_MESSAGE else message[: MAX_SKIP_MESSAGE - 1] + "…"
+
+
+def skip_record(item, target, messages):
+    return {"crate": item["name"], "version": item["version"], "target": target, "messages": [one_line(m) for m in messages[:MAX_SKIP_MESSAGES]]}
+
+
+def valid_skip(record, item=None, target=None):
+    """Check a skip record from a build job or a release body, which are untrusted."""
+    if not isinstance(record, dict) or set(record) != {"crate", "version", "target", "messages"}:
+        return False
+    messages = record["messages"]
+    return (
+        all(isinstance(record[key], str) and re.fullmatch(r"[A-Za-z0-9_.+-]+", record[key]) for key in ("crate", "version", "target"))
+        and record["target"] in [t for t, _ in TARGETS]
+        and (item is None or (record["crate"], record["version"], record["target"]) == (item["name"], item["version"], target))
+        and isinstance(messages, list)
+        and 1 <= len(messages) <= MAX_SKIP_MESSAGES
+        and all(isinstance(m, str) and 0 < len(m) <= MAX_SKIP_MESSAGE and m.isprintable() for m in messages)
+    )
+
+
+def code_span(text):
+    ticks = "`" * (max((len(run) for run in re.findall(r"`+", text)), default=0) + 1)
+    return f"{ticks} {text} {ticks}"
+
+
+def skip_section(records):
+    """The release body section that lists skipped targets, whose JSON is all that discovery trusts."""
+    data = json.dumps({"skipped": records}, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e")
+    lines = [
+        f"<!-- crabx:skipped {data} -->",
+        "### Skipped targets",
+        "",
+        "These crates rule a target out with their own `compile_error!`, so it has no prebuilt archive. A user on it compiles the crate from crates.io and sees the message.",
+        "",
+    ]
+    lines += [f"- {code_span(r['crate'] + '@' + r['version'])} on {code_span(r['target'])}: {'; '.join(code_span(m) for m in r['messages'])}" for r in records]
+    return lines + ["<!-- /crabx:skipped -->"]
+
+
+def split_body(body, tag):
+    """A release body without its skipped-targets section, and that section's records."""
+    lines = re.split(r"\r?\n", body or "")
+    begins = [i for i, line in enumerate(lines) if line.startswith("<!-- crabx:skipped ")]
+    ends = [i for i, line in enumerate(lines) if line.strip() == "<!-- /crabx:skipped -->"]
+    if not begins and not ends:
+        return lines, []
+    fix = f"release {tag}'s body has a malformed crabx:skipped section; delete that section from the release and rerun the pipeline"
+    if len(begins) != 1 or len(ends) != 1 or begins[0] > ends[0]:
+        raise ValueError(fix)
+    try:
+        records = json.loads(lines[begins[0]].strip().removeprefix("<!-- crabx:skipped ").removesuffix(" -->"))["skipped"]
+    except (ValueError, KeyError, TypeError):
+        raise ValueError(fix) from None
+    if not isinstance(records, list) or not all(valid_skip(r) for r in records):
+        raise ValueError(fix)
+    return lines[: begins[0]] + lines[ends[0] + 1 :], records
+
+
+def crate_records(records, item):
+    """The records of the crate's version, by target."""
+    return {r["target"]: r for r in records if (r["crate"], r["version"]) == (item["name"], item["version"])}
+
+
+def skipped_targets(release, item):
+    """The targets a release lists as ruled out for the crate's version."""
+    if release is None:
+        return set()
+    return set(crate_records(split_body(release.get("body"), item["tag"])[1], item))
+
+
+def with_skips(body, item, skips, published):
+    """BODY with the crate's records brought up to date, or None when they already are.
+
+    SKIPS are the targets this run skipped and PUBLISHED the assets its release holds, whose targets need no record."""
+    kept, records = split_body(body, item["tag"])
+    mine = crate_records(records, item)
+    mine.update({t: skip_record(item, t, m) for t, m in skips.items()})
+    # Only this crate's records change; the rest of the body and other crates' records stay.
+    updated = [r for r in records if r["target"] not in mine or (r["crate"], r["version"]) != (item["name"], item["version"])]
+    updated += [mine[t] for t, _ in TARGETS if t in mine and asset(item, t) not in published]
+    if updated == records:
+        return None
+    text = "\n".join(kept).rstrip("\n")
+    if updated:
+        text += ("\n\n" if text else "") + "\n".join(skip_section(updated))
+    if len(text) > MAX_BODY:
+        raise ValueError(f"release {item['tag']}'s body would pass {MAX_BODY} characters with its skipped targets")
+    return text
+
+
+def read_skipped(path=Path("skipped.json")):
+    """The targets this run's artifacts record as skipped, written by `collect`."""
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def cargo(args, cwd, env):
+    """Run Cargo, echoing its output as it arrives, so a build that hangs still leaves its log."""
+    err = []
+    with subprocess.Popen(args, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace") as process:
+
+        def drain():
+            for line in process.stderr:
+                sys.stderr.write(line)
+                err.append(line)
+
+        thread = threading.Thread(target=drain)
+        thread.start()
+        out = []
+        for line in process.stdout:
+            out.append(line)
+            try:
+                event = json.loads(line)
+                if event["reason"] == "compiler-message" and event["message"]["rendered"]:
+                    sys.stderr.write(event["message"]["rendered"])
+            except (ValueError, KeyError, TypeError):
+                pass
+        thread.join()
+        code = process.wait()
+    return code, out, "".join(err)
+
+
 def build(item, target):
+    """Build and archive the crate for a target, or record that its own `compile_error!` rules the target out; returns whether it did."""
     safe(item["name"])
     safe(item["version"])
     manifest = str((Path("source") / item["path"] / "Cargo.toml").resolve())
@@ -249,8 +472,21 @@ def build(item, target):
         raise ValueError("crate has no binaries")
     command = ["cargo-zigbuild", "zigbuild"] if "linux" in target else ["cargo", "build"]
     build_target = target + ".2.28" if target.endswith("-linux-gnu") else target
-    # A workspace root's manifest would otherwise build its default members.
-    run(*command, "--locked", "--release", "--package", f"{item['name']}@{item['version']}", "--bins", "--all-features", "--manifest-path", manifest, "--target", build_target, cwd=str(Path(manifest).parent), env=env)
+    # A workspace root's manifest would otherwise build its default members. Keeping going reports
+    # every failing target, so whether the crate's `compile_error!` stands alone doesn't depend on
+    # which target Cargo scheduled first.
+    command += ["--locked", "--release", "--package", f"{item['name']}@{item['version']}", "--bins", "--all-features", "--keep-going", "--color=never", "--message-format=json-diagnostic-rendered-ansi", "--manifest-path", manifest, "--target", build_target]
+    code, stdout, stderr = cargo(command, str(Path(manifest).parent), env)
+    out = Path("archives")
+    out.mkdir(exist_ok=True)
+    if code:
+        messages = skipped(stdout, stderr, item["name"], packages[0]["id"], metadata["workspace_root"], Path(packages[0]["manifest_path"]).parent)
+        if messages is None:
+            raise subprocess.CalledProcessError(code, command)
+        record = skip_record(item, target, messages)
+        print(f"{item['name']}@{item['version']} rules out {target} with compile_error!, so it is skipped: {'; '.join(record['messages'])}", file=sys.stderr)
+        (out / skip_asset(item, target)).write_text(json.dumps(record))
+        return True
     release = Path(metadata["target_directory"]) / target / "release"
     files = [binary + (".exe" if "windows" in target else "") for binary in bins]
     # A crate's build script or Cargo config can link a musl build dynamically, which then
@@ -259,12 +495,11 @@ def build(item, target):
         for filename in files:
             if interpreter(release / filename, target):
                 raise ValueError(f"{filename} for {target} links dynamically; a musl build must be static, so drop whatever links it dynamically")
-    out = Path("archives")
-    out.mkdir(exist_ok=True)
     root = asset(item, target).removesuffix(".tgz")
     with tarfile.open(out / asset(item, target), "w:gz") as archive:
         for filename in files:
             archive.add(release / filename, arcname=root + "/" + filename)
+    return False
 
 
 def interpreter(path, target):
@@ -284,10 +519,26 @@ def interpreter(path, target):
     return any(struct.unpack_from("<I", data, offset + index * size)[0] == PT_INTERP for index in range(count))
 
 
-def built(item):
+def built(item, skips):
     for target in targets(item):
-        if not (Path("archives") / asset(item, target)).is_file():
+        if target not in skips and not (Path("archives") / asset(item, target)).is_file():
             raise ValueError(f"missing archive for {target}")
+
+
+def run_jobs():
+    run_path = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+    return run_path, [j for page in json.loads(run("gh", "api", "--paginate", "--slurp", run_path + "/jobs?filter=all&per_page=100")) for j in page["jobs"]]
+
+
+def build_job(jobs, name):
+    """The one job named NAME in the latest attempt, which must have succeeded."""
+    # A called workflow's job is named after its caller's job, as in "build / NAME".
+    builds = [j for j in jobs if j["name"] == name or j["name"].endswith(" / " + name)]
+    attempt = max((j["run_attempt"] for j in builds), default=None)
+    latest = [j for j in builds if j["run_attempt"] == attempt]
+    if len(latest) != 1 or latest[0]["status"] != "completed" or latest[0]["conclusion"] != "success":
+        raise ValueError(f"{name}: its build job's latest attempt did not succeed")
+    return latest[0]
 
 
 def inventory(item):
@@ -296,21 +547,15 @@ def inventory(item):
     # show only in the unfiltered list. Artifacts carry no run attempt, so one rule
     # covers reruns: re-running a build that already uploaded either fails its upload
     # or leaves a duplicate, and both hold back this crate.
-    run_path = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+    run_path, jobs = run_jobs()
     artifacts = [a for page in json.loads(run("gh", "api", "--paginate", "--slurp", run_path + "/artifacts?per_page=100")) for a in page["artifacts"]]
-    jobs = [j for page in json.loads(run("gh", "api", "--paginate", "--slurp", run_path + "/jobs?filter=all&per_page=100")) for j in page["jobs"]]
     found = {}
     for target in targets(item):
         name = artifact(item, target)
         matches = [a for a in artifacts if a["name"] == name and not a["expired"]]
         if len(matches) != 1:
             raise ValueError(f"{name}: expected one artifact in this run, found {len(matches)}")
-        # A called workflow's job is named after its caller's job, as in "build / NAME".
-        builds = [j for j in jobs if j["name"] == name or j["name"].endswith(" / " + name)]
-        attempt = max((j["run_attempt"] for j in builds), default=None)
-        latest = [j for j in builds if j["run_attempt"] == attempt]
-        if len(latest) != 1 or latest[0]["status"] != "completed" or latest[0]["conclusion"] != "success":
-            raise ValueError(f"{name}: its build job's latest attempt did not succeed")
+        build_job(jobs, name)
         digest = matches[0].get("digest") or ""
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
             raise ValueError(f"{name}: artifact has no SHA-256 digest")
@@ -318,10 +563,29 @@ def inventory(item):
     return found
 
 
+def verify(items):
+    """Fail a dry run in which a crate has no archive to publish, as skipped builds succeed too."""
+    _, jobs = run_jobs()
+    for item in items:
+        skips = []
+        for target in targets(item):
+            # The step runs only when the build skipped its target.
+            job = build_job(jobs, artifact(item, target, "check"))
+            if any(step["name"] == SKIPPED_STEP and step["conclusion"] == "success" for step in job["steps"]):
+                skips.append(target)
+        if skips:
+            print(f"{item['name']}@{item['version']}: skipped {', '.join(skips)}, which the crate rules out with compile_error!", file=sys.stderr)
+        if len(skips) == len(targets(item)):
+            raise ValueError(f"{item['name']}@{item['version']}: its compile_error! rules out every target, so it has no archive to publish")
+
+
 def collect(item, found, downloads, out=Path("archives")):
-    """Stage each target's verified archive from its downloaded artifact ZIP, never through a general extractor."""
+    """Stage each target's verified archive from its downloaded artifact ZIP, never through a general extractor.
+
+    Returns the targets whose artifact holds a skip record instead, with its messages."""
     # Only archives verified here are attested and published.
     out.mkdir()
+    skips = {}
     for target in targets(item):
         name = artifact(item, target)
         files = list((downloads / target).iterdir()) if (downloads / target).is_dir() else []
@@ -330,36 +594,67 @@ def collect(item, found, downloads, out=Path("archives")):
         with files[0].open("rb") as file:
             if "sha256:" + hashlib.file_digest(file, "sha256").hexdigest() != found[target]["digest"]:
                 raise ValueError(f"{name}: downloaded artifact does not match its digest")
-        expected = asset(item, target)
+        expected, record = asset(item, target), skip_asset(item, target)
         with zipfile.ZipFile(files[0]) as archive:
             members = archive.infolist()
-            if [(m.filename, m.orig_filename) for m in members] != [(expected, expected)]:
-                raise ValueError(f"{name}: artifact must hold only {expected}")
+            if [(m.filename, m.orig_filename) for m in members] not in ([(expected, expected)], [(record, record)]):
+                raise ValueError(f"{name}: artifact must hold only {expected} or {record}")
             member = members[0]
+            limit = MAX_ASSET if member.filename == expected else MAX_SKIP_RECORD
             # A ZIP may record no file type, but never a link or device.
-            if member.is_dir() or stat.S_IFMT(member.external_attr >> 16) not in (0, stat.S_IFREG) or member.file_size > MAX_ASSET:
-                raise ValueError(f"{name}: {expected} is not a regular file within GitHub's asset limit")
+            if member.is_dir() or stat.S_IFMT(member.external_attr >> 16) not in (0, stat.S_IFREG) or member.file_size > limit:
+                raise ValueError(f"{name}: {member.filename} is not a regular file within its size limit")
+            if member.filename == record:
+                # A record only removes its target, but its text reaches the release body.
+                with archive.open(member) as source:
+                    data = source.read(MAX_SKIP_RECORD + 1)
+                try:
+                    parsed = json.loads(data)
+                except ValueError:
+                    parsed = None
+                if len(data) > MAX_SKIP_RECORD or not valid_skip(parsed, item, target):
+                    raise ValueError(f"{name}: {record} is not a valid skip record")
+                skips[target] = parsed["messages"]
+                continue
             with archive.open(member) as source, (out / expected).open("xb") as dest:
                 shutil.copyfileobj(source, dest)
+    return skips
 
 
 def publish(item):
     # This job executes only pipeline code, never the crate's code or Cargo.
-    built(item)
+    skips = read_skipped()
+    built(item, skips)
     name = tag(item)
     if name != item["tag"]:
         raise ValueError("release tag changed since discovery")
     release = api("releases/tags/" + urllib.parse.quote(name, safe=""), missing=True)
+    existing = {}
+    if release is not None:
+        pages = json.loads(run("gh", "api", "--paginate", "--slurp", f"repos/{os.environ['GITHUB_REPOSITORY']}/releases/{release['id']}/assets"))
+        existing = {a["name"]: a for page in pages for a in page}
+    # A skip-only backfill adds nothing, but a crate with no archive anywhere has nothing to publish.
+    # The crate's archives are named for it, so a tag shared by several crates counts only its own.
+    ruled_out = skipped_targets(release, item) | set(skips)
+    uploads = [Path("archives") / asset(item, t) for t, _ in TARGETS if asset(item, t) not in existing and (Path("archives") / asset(item, t)).is_file()]
+    if not uploads and not any(asset(item, t) in existing for t, _ in TARGETS):
+        raise ValueError(f"{item['name']}@{item['version']}: no target has an archive; the crate rules out every target or none built")
+    for target, _ in TARGETS:
+        if asset(item, target) not in existing and not (Path("archives") / asset(item, target)).is_file() and target not in ruled_out:
+            raise ValueError(f"missing asset: {asset(item, target)}")
+    published = set(existing) | {path.name for path in uploads}
+    # Fail on a body that can't take the records before anything uploads.
+    with_skips((release or {}).get("body"), item, skips, published)
     if release is None:
         release = api("releases", data={"tag_name": name, "target_commitish": item["sha"], "name": name, "prerelease": "-" in item["version"].split("+", 1)[0], "make_latest": "false"})
-    existing = json.loads(run("gh", "api", "--paginate", "--slurp", f"repos/{os.environ['GITHUB_REPOSITORY']}/releases/{release['id']}/assets"))
-    existing = {a["name"]: a for page in existing for a in page}
-    for target, _ in TARGETS:
-        path = Path("archives") / asset(item, target)
-        if path.name not in existing:
-            if not path.is_file():
-                raise ValueError(f"missing asset: {path.name}")
-            run("gh", "release", "upload", name, str(path), "--repo", os.environ["GITHUB_REPOSITORY"])
+    for path in uploads:
+        run("gh", "release", "upload", name, str(path), "--repo", os.environ["GITHUB_REPOSITORY"])
+    # Uploads take long enough for someone to edit the notes, so update the body as it is now.
+    update = with_skips(api(f"releases/{release['id']}").get("body"), item, skips, published)
+    if update is not None:
+        # Updating a release can make it the latest, so keep whichever one is.
+        latest = api("releases/latest", missing=True)
+        api(f"releases/{release['id']}", data={"body": update, "make_latest": "true" if latest and latest["id"] == release["id"] else "false"}, method="PATCH")
 
 
 def provenance(item):
@@ -410,7 +705,12 @@ def main():
         elif mode == "dry-run":
             items = unpublished()
         else:
-            items = [{"name": "crabx-pipeline-fixture", "version": "0.0.0", "sha": os.environ["GITHUB_SHA"], "path": "pipeline/fixture"}]
+            sha = os.environ["GITHUB_SHA"]
+            items = [
+                {"name": "crabx-pipeline-fixture", "version": "0.0.0", "sha": sha, "path": "pipeline/fixture"},
+                # Builds on glibc Linux, and skips musl through cargo-zigbuild and Windows through cargo.
+                {"name": "crabx-pipeline-fixture-skip", "version": "0.0.0", "sha": sha, "path": "pipeline/fixture-skip", "targets": ["x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc"]},
+            ]
         matrix = [{**item, "target": target, "os": runner} for item in items for target, runner in TARGETS if target in targets(item)]
         # GitHub's matrix has a hard limit. Do not silently omit old releases.
         if len(matrix) > 256:
@@ -419,7 +719,12 @@ def main():
             for key, value in {"builds": {"include": matrix}, "releases": {"include": items}, "any": bool(items)}.items():
                 print(f"{key}={json.dumps(value, separators=(',', ':'))}", file=output)
     elif mode == "build":
-        build(json.loads(os.environ["ITEM"]), os.environ["TARGET"])
+        ruled_out = build(json.loads(os.environ["ITEM"]), os.environ["TARGET"])
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            print(f"skipped={json.dumps(ruled_out)}", file=output)
+    elif mode == "verify":
+        # The plan job outputs the releases as a matrix.
+        verify(json.loads(os.environ["RELEASES"])["include"])
     elif mode == "inventory":
         found = inventory(json.loads(os.environ["ITEM"]))
         # A fresh directory, so nothing left from an earlier step is mistaken for a download.
@@ -431,10 +736,11 @@ def main():
                 print(f"{target}={entry['id']}", file=output)
     elif mode == "collect":
         downloads = Path(os.environ["RUNNER_TEMP"], "crabx")
-        collect(json.loads(os.environ["ITEM"]), json.loads((downloads / "inventory.json").read_text()), downloads)
+        skips = collect(json.loads(os.environ["ITEM"]), json.loads((downloads / "inventory.json").read_text()), downloads)
+        Path("skipped.json").write_text(json.dumps(skips))
     elif mode == "provenance":
         # A crate missing any archive, as when one of its builds failed, is neither attested nor published.
-        built(json.loads(os.environ["ITEM"]))
+        built(json.loads(os.environ["ITEM"]), read_skipped())
         Path("predicate.json").write_text(json.dumps(provenance(json.loads(os.environ["ITEM"]))))
     elif mode == "publish":
         publish(json.loads(os.environ["ITEM"]))

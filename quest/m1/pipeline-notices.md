@@ -62,6 +62,4 @@ archives that `pipeline-v1.1.0` builds hold only the executables. kixel-ai/swole
 
 ## Related
 
-- [Skip targets a crate rules out](/quest/m1/pipeline-target-skip.md) - also changes what an
-  archive and a release hold. Either one can land first.
 - [Tag pipeline-v1.2.0](/quest/m1/pipeline-v1.2.md) - releases this.
