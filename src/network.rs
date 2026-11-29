@@ -22,11 +22,31 @@ pub fn runtime() -> Result<tokio::runtime::Runtime> {
 }
 
 pub fn client() -> Result<Client> {
-	Ok(Client::builder()
+	Ok(client_builder().build()?)
+}
+
+fn client_builder() -> reqwest::ClientBuilder {
+	Client::builder()
 		.https_only(true)
 		.user_agent(concat!("crabx/", env!("CARGO_PKG_VERSION")))
 		.timeout(Duration::from_secs(30))
-		.build()?)
+}
+
+/// Query GitHub's release metadata without following redirects to another origin.
+pub fn github_discovery_client() -> Result<binstalk_downloader::remote::Client> {
+	let builder = client_builder().redirect(reqwest::redirect::Policy::custom(|attempt| {
+		let previous = attempt.previous();
+		if previous.len() > 10 || previous[0].origin() != attempt.url().origin() {
+			attempt.error("GitHub discovery redirected outside its origin or too many times")
+		} else {
+			attempt.follow()
+		}
+	}));
+	Ok(binstalk_downloader::remote::Client::from_builder(
+		builder,
+		1000.try_into()?,
+		100.try_into()?,
+	)?)
 }
 
 /// The `GH_TOKEN` or `GITHUB_TOKEN` credential, which raises GitHub's API rate limit.

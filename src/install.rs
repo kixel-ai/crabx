@@ -4,7 +4,7 @@ use crate::{
 	cargo,
 	cli::Args,
 	fetchers::{
-		self, Data, Fetcher, GhCrateMeta, QuickInstall, SignaturePolicy, TargetArchOverride, TargetData,
+		Data, FetchContext, Fetcher, GhCrateMeta, QuickInstall, SignaturePolicy, TargetArchOverride, TargetData,
 		TargetDataErased,
 	},
 	network, origin,
@@ -14,11 +14,11 @@ use crate::{
 	trust,
 };
 use anyhow::{Context, Result, bail, ensure};
-use binstalk::{
-	helpers::{gh_api_client::GhApiClient, remote, tasks::AutoAbortJoinHandle},
-	manifests::cargo_toml_binstall::{PkgMeta, Strategy},
-};
+use binstalk::helpers::tasks::AutoAbortJoinHandle;
 use binstalk_bins::{self as bins, BinFile};
+use binstalk_downloader::remote;
+use binstalk_git_repo_api::gh_api_client::GhApiClient;
+use binstalk_types::cargo_toml_binstall::{PkgMeta, Strategy};
 use semver::{Version, VersionReq};
 use std::{collections::BTreeSet, fs, path::Path, str::FromStr, sync::Arc, time::Duration};
 
@@ -152,16 +152,17 @@ async fn fetch(
 		bins: binaries,
 	};
 	let gh = GhApiClient::new(
-		client.clone(),
+		network::github_discovery_client()?,
 		network::github_token()?.map(|token| token.into_boxed_str().into()),
 	);
-	// With a token binstalk prefers GraphQL and never retries on REST, so an exhausted GraphQL
-	// budget would fail discovery; REST shares the budget trust.rs already spends on attestations.
+	// An authenticated fallback uses the same REST quota as attestation checks.
 	gh.set_only_use_restful_api();
+	let context = Arc::new(FetchContext::default());
 	let data = Arc::new(Data::new(
 		package.name.as_str().into(),
 		package.version.to_string().into(),
 		package.repository.clone(),
+		context.clone(),
 	));
 	// The author can name a single binary differently from its package.
 	let alternate = match package.bins.as_slice() {
@@ -171,6 +172,7 @@ async fn fetch(
 				name.as_str().into(),
 				package.version.to_string().into(),
 				package.repository.clone(),
+				context,
 			)),
 		)),
 		_ => None,
@@ -238,9 +240,6 @@ async fn fetch(
 		)
 		.await
 		.context("release discovery timed out")?;
-		// Checked after each candidate, even a failed one, so only discovery that reached GitHub's
-		// API needs the token.
-		ensure!(!fetchers::token_rejected(), network::REJECTED_TOKEN);
 		let found = found?.with_context(|| format!("look up {name}'s {} release", fetcher.target()))?;
 		if !found {
 			continue;
@@ -389,7 +388,7 @@ fn layout(data: &bins::Data<'_>, binaries: &[(String, bool)], discovery_name: &s
 			install_path: data.install_path,
 			target_related_info: data.target_related_info,
 		};
-		let direct = bins::infer_bin_dir_template(&named, &mut |p| data.bin_path.join(p).is_dir()).into_owned();
+		let direct = bins::infer_bin_dir_template(&named, &mut |p| data.bin_path.join(p).is_dir(), None).into_owned();
 		// Templates separate with `/` on every host, and leon reads Windows' `\` as an escape.
 		let nested = match direct.rsplit_once('/') {
 			Some((parent, _)) => format!("{parent}/bin/{{ bin }}{{ binary-ext }}"),
@@ -555,6 +554,7 @@ fn host_targets() -> Vec<Vec<String>> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::fetchers;
 
 	#[test]
 	fn every_name_tries_a_tier_before_the_next() {
