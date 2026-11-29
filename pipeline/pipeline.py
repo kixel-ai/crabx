@@ -341,11 +341,14 @@ def package_notice(package):
         lines.append(f"License: {package['license']}")
     if package.get("repository"):
         lines.append(f"Repository: {package['repository']}")
+    # A license template, such as a REUSE LICENSES/MIT.txt, may leave its copyright holders blank.
+    if package.get("authors"):
+        lines.append(f"Authors: {', '.join(package['authors'])}")
     texts = [(title, text(files[title].read_bytes())) for title in sorted(files)]
-    # A NOTICE or COPYRIGHT file attributes code but doesn't hold the license it names.
-    if not package.get("license_file") and not any(title.upper().startswith(LICENSE_TEXTS) for title in files):
-        if package.get("authors"):
-            lines.append(f"Authors: {', '.join(package['authors'])}")
+    # A NOTICE or COPYRIGHT file attributes code but doesn't hold the license it names, and a
+    # directory such as LICENSE-THIRD-PARTY/ holds others' licenses, unless it is REUSE's LICENSES/.
+    own = [title for title in files if title.upper().startswith(LICENSE_TEXTS) and ("/" not in title or title.startswith("LICENSES/"))]
+    if not package.get("license_file") and not own:
         lines.append(f"{package['name']} ships no license text, so each of its licenses' standard texts follows.")
         texts += [(f"{id} (standard text)", spdx(id)) for id in license_ids(package["license"])]
     return "\n".join(lines) + "\n" + "".join(f"\n{'-' * 8} {title}\n\n{body.rstrip()}\n" for title, body in texts)

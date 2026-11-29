@@ -172,11 +172,13 @@ class Pipeline(unittest.TestCase):
     def workspace(self, tmp, demo_license='license = "MIT OR Apache-2.0"'):
         """A crate whose dependencies cover each kind, all path dependencies, so Cargo resolves it offline."""
         crates = {
-            "demo": (f'{demo_license}\n[features]\nextra = ["dep:feat"]\n[dependencies]\nplain = {{ path = "../plain" }}\nfeat = {{ path = "../feat", optional = true }}\nderive = {{ path = "../derive" }}\nbare = {{ path = "../bare" }}\nnoticed = {{ path = "../noticed" }}\n'
+            "demo": (f'{demo_license}\n[features]\nextra = ["dep:feat"]\n[dependencies]\nplain = {{ path = "../plain" }}\nfeat = {{ path = "../feat", optional = true }}\nderive = {{ path = "../derive" }}\nbare = {{ path = "../bare" }}\nnoticed = {{ path = "../noticed" }}\nvendors = {{ path = "../vendors" }}\n'
                      '[target.\'cfg(windows)\'.dependencies]\nwinonly = { path = "../winonly" }\n[build-dependencies]\nbuilder = { path = "../builder" }\n[dev-dependencies]\ndevonly = { path = "../devonly" }\n',
                      {"LICENSE-MIT": "demo MIT\n", "NOTICE": "demo notice\n", "src/main.rs": "fn main() {}\n"}),
             "plain": ('license = "MIT"\n', {"LICENSE": "plain license\n", "LICENSE-THIRD-PARTY/vendored/MIT": "vendored MIT\n", "src/LICENSE": "not at the root\n"}),
-            "feat": ('license = "Zlib"\n', {"COPYING": "feat copying\n"}),
+            "feat": ('license = "Zlib"\nauthors = ["Fe <fe@example.com>"]\n', {"LICENSES/Zlib.txt": "zlib template\n"}),
+            # Others' licenses don't stand in for its own.
+            "vendors": ('license = "MIT"\n', {"LICENSE-THIRD-PARTY/vendor/Apache-2.0": "vendored apache\n"}),
             "winonly": ('license-file = "legal/LICENSE"\n', {"legal/LICENSE": "winonly terms\n", "LICENSE": "winonly root\n"}),
             # A notice is no license text, so the standard text joins it.
             "noticed": ('license = "MIT"\n', {"NOTICE.md": "noticed notice\n"}),
@@ -225,10 +227,12 @@ class Pipeline(unittest.TestCase):
             windows = self.notices(manifest, "x86_64-pc-windows-msvc", lib)
         packages = lambda text: re.findall(r"^=+\n(\S+) ", text, re.M)
         # Every feature, the target's own dependencies, and never a build dependency, proc-macro, or what only a proc-macro uses.
-        self.assertEqual(packages(linux), ["bare", "demo", "feat", "noticed", "plain", "Rust", "GNU"])
-        self.assertEqual(packages(windows), ["bare", "demo", "feat", "noticed", "plain", "winonly", "Rust"])
+        self.assertEqual(packages(linux), ["bare", "demo", "feat", "noticed", "plain", "vendors", "Rust", "GNU"])
+        self.assertEqual(packages(windows), ["bare", "demo", "feat", "noticed", "plain", "vendors", "winonly", "Rust"])
         self.assertIn("demo 1.2.3\nLicense: MIT OR Apache-2.0\n\n-------- LICENSE-MIT\n\ndemo MIT\n\n-------- NOTICE\n\ndemo notice\n", linux)
-        self.assertIn("feat 1.2.3\nLicense: Zlib\n\n-------- COPYING\n\nfeat copying\n", linux)
+        # A REUSE template counts as license text, and the authors still name its holders.
+        self.assertIn("feat 1.2.3\nLicense: Zlib\nAuthors: Fe <fe@example.com>\n\n-------- LICENSES/Zlib.txt\n\nzlib template\n", linux)
+        self.assertIn("vendors ships no license text, so each of its licenses' standard texts follows.\n\n-------- LICENSE-THIRD-PARTY/vendor/Apache-2.0\n\nvendored apache\n\n-------- MIT (standard text)\n", linux)
         self.assertIn("plain 1.2.3\nLicense: MIT\n\n-------- LICENSE\n\nplain license\n\n-------- LICENSE-THIRD-PARTY/vendored/MIT\n\nvendored MIT\n", linux)
         self.assertNotIn("not at the root", linux)
         self.assertIn("winonly 1.2.3\n\n-------- LICENSE\n\nwinonly root\n\n-------- legal/LICENSE\n\nwinonly terms\n", windows)
@@ -247,7 +251,7 @@ class Pipeline(unittest.TestCase):
         # Only glibc startup code without the linking exception needs a notice.
         # Another architecture's entry point never links.
         self.assertIn("The binaries may link csu/init.c from the GNU C Library", linux)
-        self.assertEqual(linux.count("-------- "), 12)
+        self.assertEqual(linux.count("-------- "), 14)
         self.assertIn("-------- LGPL-2.1-or-later (standard text)\n\nLGPL standard\n", linux)
 
     def test_notices_for_libc(self):
