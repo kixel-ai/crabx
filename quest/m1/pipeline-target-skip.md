@@ -51,7 +51,8 @@ Telling the crate's `compile_error!` apart from any other error:
   itself, doesn't qualify. That is the dependency failing, not the crate ruling the target
   out.
 - Cover the classifier with recorded JSON streams. Include a qualifying stream, a
-  dependency's `compile_error!`, the crate's `compile_error!` alongside a type error, a
+  dependency's `compile_error!`, a malformed `compile_error!()`,
+  the crate's `compile_error!` alongside a type error, a
   failed build script, a linker failure, and a malformed or truncated stream.
 
 Carrying a skip to the release:
