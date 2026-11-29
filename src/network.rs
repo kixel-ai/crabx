@@ -22,11 +22,14 @@ pub fn runtime() -> Result<tokio::runtime::Runtime> {
 }
 
 pub fn client() -> Result<Client> {
-	Ok(Client::builder()
+	Ok(client_builder().build()?)
+}
+
+pub fn client_builder() -> reqwest::ClientBuilder {
+	Client::builder()
 		.https_only(true)
 		.user_agent(concat!("crabx/", env!("CARGO_PKG_VERSION")))
 		.timeout(Duration::from_secs(30))
-		.build()?)
 }
 
 /// The `GH_TOKEN` or `GITHUB_TOKEN` credential, which raises GitHub's API rate limit.

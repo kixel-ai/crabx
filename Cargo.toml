@@ -15,10 +15,10 @@ include = ["/LICENSE", "/README.md", "/pipeline/README.md", "/src", "/tests", "/
 
 [dependencies]
 async-trait = "0.1.92"
-binstalk-bins = "0.8.0"
-binstalk-downloader = { version = "0.14.2", default-features = false, features = ["static", "rustls", "zlib-rs"] }
-binstalk-git-repo-api = "0.5.54"
-binstalk-types = "0.11.0"
+binstalk-bins = "0.9.0"
+binstalk-downloader = { version = "0.15.0", default-features = false, features = ["static", "rustls", "zlib-rs"] }
+binstalk-git-repo-api = "0.6.0"
+binstalk-types = "0.12.0"
 bzip2 = "0.6.1"
 bytes = "1.12.1"
 compact_str = "0.10.0"
@@ -43,7 +43,7 @@ tracing = "0.1.44"
 url = "2.5.8"
 zstd = { version = "0.14.4", default-features = false }
 anyhow = "1.0.104"
-binstalk = { version = "0.31.0", default-features = false, features = ["rustls", "static", "zlib-rs"] }
+binstalk = { version = "0.32.0", default-features = false, features = ["rustls", "static", "zlib-rs"] }
 clap = { version = "4.6", features = ["derive"] }
 directories = "6.0.0"
 # Already in the tree through binstalk-registry, with the same features.

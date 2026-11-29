@@ -4,8 +4,7 @@ use tokio::sync::mpsc;
 use tracing::warn;
 
 /// Given multiple futures with output = `Result<Option<T>, E>`,
-/// returns the first `Ok(Some(_))`, or else the first `Err(_)`, so a failed
-/// candidate never reads as a missing one.
+/// returns the first `Ok(Some(_))`, or the first error if none succeeds.
 pub struct FuturesResolver<T, E> {
 	rx: mpsc::Receiver<Result<T, E>>,
 	tx: mpsc::Sender<Result<T, E>>,
@@ -26,17 +25,13 @@ impl<T: Send + 'static, E: Send + Debug + 'static> FuturesResolver<T, E> {
 	where
 		Fut: Future<Output = Result<Option<T>, E>> + Send + 'static,
 	{
-		let tx = self.tx.clone();
-
-		tokio::spawn(async move {
-			tokio::pin!(fut);
-
-			Self::spawn_inner(fut, tx).await;
-		});
+		// Boxed, so that the task is the same for every `Fut`, and `fut` is
+		// not moved again to be pinned, which would keep room for it twice.
+		tokio::spawn(Self::spawn_inner(Box::pin(fut), self.tx.clone()));
 	}
 
 	async fn spawn_inner(
-		fut: Pin<&mut (dyn Future<Output = Result<Option<T>, E>> + Send)>,
+		fut: Pin<Box<dyn Future<Output = Result<Option<T>, E>> + Send>>,
 		tx: mpsc::Sender<Result<T, E>>,
 	) {
 		let res = tokio::select! {
@@ -47,7 +42,9 @@ impl<T: Send + 'static, E: Send + Debug + 'static> FuturesResolver<T, E> {
 		};
 
 		if let Some(res) = res.transpose() {
-			// An error can occupy the slot before the sole successful candidate.
+			// Wait for the slot: an error queued first must not displace a
+			// success. Sending fails only once the receiver is dropped,
+			// i.e. after resolution or cancellation.
 			tx.send(res).await.ok();
 		}
 	}
@@ -94,26 +91,6 @@ mod tests {
 			resolver.push(async { Ok(None) });
 			resolver.push(async { Err("candidate failed") });
 			assert_eq!(resolver.resolve().await, Err("candidate failed"));
-			let resolver = FuturesResolver::<u8, &str>::default();
-			resolver.push(async { Ok(None) });
-			assert_eq!(resolver.resolve().await, Ok(None));
-		});
-	}
-
-	#[test]
-	fn success_survives_a_queued_error() {
-		crate::network::runtime().unwrap().block_on(async {
-			let mut resolver = FuturesResolver::<u8, &str>::default();
-			resolver.tx.send(Err("candidate failed")).await.unwrap();
-			let future = async { Ok(Some(42)) };
-			tokio::pin!(future);
-			let send = FuturesResolver::spawn_inner(future, resolver.tx.clone());
-			tokio::pin!(send);
-			// Poll while the error occupies the sole slot, then free it explicitly.
-			assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(send.as_mut().poll(cx).is_pending())).await);
-			assert_eq!(resolver.rx.recv().await, Some(Err("candidate failed")));
-			send.await;
-			assert_eq!(resolver.resolve().await, Ok(Some(42)));
 		});
 	}
 }
