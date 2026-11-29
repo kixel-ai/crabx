@@ -276,8 +276,10 @@ def rules_out(message, root, package_dir):
         return False
 
     def own(file):
-        # A path relative to the workspace root, or absolute, as rustc reports it.
-        return Path(os.path.normpath(os.path.join(root, file))).is_relative_to(package_dir)
+        # A path relative to the workspace root, or absolute, as rustc reports it. A package nested
+        # in the crate's directory, such as an internal path dependency, is not the crate itself.
+        path = Path(os.path.normpath(os.path.join(root, file)))
+        return path.is_relative_to(package_dir) and not any((parent / "Cargo.toml").is_file() for parent in path.parents if parent.is_relative_to(package_dir) and parent != package_dir)
 
     # The call and every macro it expands from must be the package's own, so a dependency's
     # macro or `#[derive]` calling `compile_error!` on the crate's behalf does not qualify.
@@ -302,8 +304,9 @@ def skipped(stdout, stderr, name, package_id, root, package_dir):
                 finished.append(event["success"])
             elif event["reason"] == "compiler-message" and event["message"]["level"].startswith("error"):
                 message = event["message"]
-                # Every error must be the crate's own `compile_error!`, or rustc's summary of it.
-                if event["package_id"] != package_id:
+                # Every error must be the crate's own `compile_error!`, or rustc's summary of it. A
+                # build script is built for the runner, so its cfg says nothing about the target.
+                if event["package_id"] != package_id or "custom-build" in event["target"]["kind"]:
                     return None
                 if rules_out(message, root, package_dir):
                     messages.append(message["message"])
@@ -315,6 +318,8 @@ def skipped(stdout, stderr, name, package_id, root, package_dir):
         return None
     # A failure with no diagnostic, such as a build script, a linker, a resolver, or a crashed
     # rustc, shows only in Cargo's output. The sole error it may show is this package failing.
+    if "Caused by:" in stderr:
+        return None
     failed = re.compile(rf"error: could not compile `{re.escape(name)}` \([^)]*\) due to \d+ previous errors?(; \d+ warnings? emitted)?")
     if any(line.startswith("error") and not failed.fullmatch(line) for line in stderr.splitlines()):
         return None
@@ -359,7 +364,7 @@ def skip_section(records):
         f"<!-- crabx:skipped {data} -->",
         "### Skipped targets",
         "",
-        "These crates rule a target out with their own `compile_error!`, so it has no prebuilt archive. crabx compiles it from crates.io instead.",
+        "These crates rule a target out with their own `compile_error!`, so it has no prebuilt archive. A user on it compiles the crate from crates.io and sees the message.",
         "",
     ]
     lines += [f"- {code_span(r['crate'] + '@' + r['version'])} on {code_span(r['target'])}: {'; '.join(code_span(m) for m in r['messages'])}" for r in records]
@@ -385,12 +390,36 @@ def split_body(body, tag):
     return lines[: begins[0]] + lines[ends[0] + 1 :], records
 
 
+def crate_records(records, item):
+    """The records of the crate's version, by target."""
+    return {r["target"]: r for r in records if (r["crate"], r["version"]) == (item["name"], item["version"])}
+
+
 def skipped_targets(release, item):
     """The targets a release lists as ruled out for the crate's version."""
     if release is None:
         return set()
-    _, records = split_body(release.get("body"), item["tag"])
-    return {r["target"] for r in records if (r["crate"], r["version"]) == (item["name"], item["version"])}
+    return set(crate_records(split_body(release.get("body"), item["tag"])[1], item))
+
+
+def with_skips(body, item, skips, published):
+    """BODY with the crate's records brought up to date, or None when they already are.
+
+    SKIPS are the targets this run skipped and PUBLISHED the assets its release holds, whose targets need no record."""
+    kept, records = split_body(body, item["tag"])
+    mine = crate_records(records, item)
+    mine.update({t: skip_record(item, t, m) for t, m in skips.items()})
+    # Only this crate's records change; the rest of the body and other crates' records stay.
+    updated = [r for r in records if r["target"] not in mine or (r["crate"], r["version"]) != (item["name"], item["version"])]
+    updated += [mine[t] for t, _ in TARGETS if t in mine and asset(item, t) not in published]
+    if updated == records:
+        return None
+    text = "\n".join(kept).rstrip("\n")
+    if updated:
+        text += ("\n\n" if text else "") + "\n".join(skip_section(updated))
+    if len(text) > MAX_BODY:
+        raise ValueError(f"release {item['tag']}'s body would pass {MAX_BODY} characters with its skipped targets")
+    return text
 
 
 def read_skipped(path=Path("skipped.json")):
@@ -605,36 +634,26 @@ def publish(item):
         existing = {a["name"]: a for page in pages for a in page}
     # A skip-only backfill adds nothing, but a crate with no archive anywhere has nothing to publish.
     # The crate's archives are named for it, so a tag shared by several crates counts only its own.
-    body = (release or {}).get("body")
-    kept, records = split_body(body, name)
-    ruled_out = {r["target"] for r in records if (r["crate"], r["version"]) == (item["name"], item["version"])} | set(skips)
+    ruled_out = skipped_targets(release, item) | set(skips)
     uploads = [Path("archives") / asset(item, t) for t, _ in TARGETS if asset(item, t) not in existing and (Path("archives") / asset(item, t)).is_file()]
     if not uploads and not any(asset(item, t) in existing for t, _ in TARGETS):
         raise ValueError(f"{item['name']}@{item['version']}: no target has an archive; the crate rules out every target or none built")
     for target, _ in TARGETS:
         if asset(item, target) not in existing and not (Path("archives") / asset(item, target)).is_file() and target not in ruled_out:
             raise ValueError(f"missing asset: {asset(item, target)}")
+    published = set(existing) | {path.name for path in uploads}
+    # Fail on a body that can't take the records before anything uploads.
+    with_skips((release or {}).get("body"), item, skips, published)
     if release is None:
         release = api("releases", data={"tag_name": name, "target_commitish": item["sha"], "name": name, "prerelease": "-" in item["version"].split("+", 1)[0], "make_latest": "false"})
     for path in uploads:
         run("gh", "release", "upload", name, str(path), "--repo", os.environ["GITHUB_REPOSITORY"])
-    # Only this crate's records change; the rest of the body and other crates' records stay.
-    before = list(records)
-    mine = {r["target"]: r for r in records if (r["crate"], r["version"]) == (item["name"], item["version"])}
-    mine.update({t: skip_record(item, t, m) for t, m in skips.items()})
-    published = set(existing) | {path.name for path in uploads}
-    records = [r for r in records if r["target"] not in mine or (r["crate"], r["version"]) != (item["name"], item["version"])]
-    records += [mine[t] for t, _ in TARGETS if t in mine and asset(item, t) not in published]
-    if records == before:
-        return
-    update = "\n".join(kept).rstrip("\n")
-    if records:
-        update += ("\n\n" if update else "") + "\n".join(skip_section(records))
-    if len(update) > MAX_BODY:
-        raise ValueError(f"release {name}'s body would pass {MAX_BODY} characters with its skipped targets")
-    # Updating a release can make it the latest, so keep whichever one is.
-    latest = api("releases/latest", missing=True)
-    api(f"releases/{release['id']}", data={"body": update, "make_latest": "true" if latest and latest["id"] == release["id"] else "false"}, method="PATCH")
+    # Uploads take long enough for someone to edit the notes, so update the body as it is now.
+    update = with_skips(api(f"releases/{release['id']}").get("body"), item, skips, published)
+    if update is not None:
+        # Updating a release can make it the latest, so keep whichever one is.
+        latest = api("releases/latest", missing=True)
+        api(f"releases/{release['id']}", data={"body": update, "make_latest": "true" if latest and latest["id"] == release["id"] else "false"}, method="PATCH")
 
 
 def provenance(item):

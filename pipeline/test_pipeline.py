@@ -212,9 +212,9 @@ class Pipeline(unittest.TestCase):
     def test_release_kind(self):
         for version, prerelease in (("1.0.0+build-5", False), ("1.0.0-rc.1+build-5", True)):
             item = {**ITEM, "version": version}
-            with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/demo"}), patch.object(p, "tag", return_value=ITEM["tag"]), patch.object(p, "api", side_effect=[None, {"id": 7}]) as api, patch.object(p, "run", return_value="[[]]"), patch.object(Path, "is_file", return_value=True):
+            with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/demo"}), patch.object(p, "tag", return_value=ITEM["tag"]), patch.object(p, "api", side_effect=[None, {"id": 7}, {"id": 7, "body": None}]) as api, patch.object(p, "run", return_value="[[]]"), patch.object(Path, "is_file", return_value=True):
                 p.publish(item)
-            self.assertEqual(api.call_args.kwargs["data"]["prerelease"], prerelease)
+            self.assertEqual(api.call_args_list[1].kwargs["data"]["prerelease"], prerelease)
 
     def test_partial_release_recovery(self):
         first = p.asset(ITEM, p.TARGETS[0][0])
@@ -523,7 +523,9 @@ class Pipeline(unittest.TestCase):
             ("no package", [message.replace('"package_id"', '"id"'), finished], None),
             # Another package's error, or any error only Cargo reports.
             ("dependency error", [message, json.dumps(other), finished], None),
-            ("build script", stdout, "error: failed to run custom build command for `dep v0.1.0`\n"),
+            ("build script failed", stdout, "error: failed to run custom build command for `dep v0.1.0`\n"),
+            ("build script", [message.replace('"kind":["bin"]', '"kind":["custom-build"]'), finished], None),
+            ("killed after the error", stdout, "error: could not compile `app` (bin \"app\") due to 1 previous error\n\nCaused by:\n  process didn't exit successfully (signal: 9)\n"),
             ("crashed rustc", stdout, "error: could not compile `app` (bin \"app\")\n\nCaused by:\n  process didn't exit successfully (signal: 11)\n"),
             ("another package", stdout, "error: could not compile `dep` (lib) due to 1 previous error\n"),
             ("resolver", stdout, "error: failed to select a version for `dep`\n"),
@@ -551,16 +553,20 @@ class Pipeline(unittest.TestCase):
             ("ungated platform code", gate + 'compile_error!("no");\nuse std::os::windows::ffi::OsStrExt;', None),
             ("gated platform code", gate + 'compile_error!("no");\n#[cfg(any())]\nmod platform { pub fn run() { let _: u8 = ""; } }\nfn f() {\n    #[cfg(any())]\n    platform::run();\n}', ["no"]),
             ("dependency macro", gate + "dep::no!();", None),
+            # A path dependency inside the crate's own directory is still another package.
+            ("nested dependency macro", gate + "dep::no!();", None),
         ):
             with self.subTest(case), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp, "ws").resolve()
                 (root / "member/src").mkdir(parents=True)
-                (root.parent / "dep/src").mkdir(parents=True)
+                nested = case == "nested dependency macro"
+                dep = root / "member/vendor/dep" if nested else root.parent / "dep"
+                (dep / "src").mkdir(parents=True)
                 (root / "Cargo.toml").write_text('[workspace]\nresolver = "2"\nmembers = ["member"]\n')
-                (root / "member/Cargo.toml").write_text('[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\ndep = { path = "../../dep" }\n')
+                (root / "member/Cargo.toml").write_text(f'[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\ndep = {{ path = "{"vendor/dep" if nested else "../../dep"}" }}\n')
                 (root / "member/src/main.rs").write_text(source + "\nfn main() {}\n")
-                (root.parent / "dep/Cargo.toml").write_text('[package]\nname = "dep"\nversion = "0.1.0"\nedition = "2021"\n[workspace]\nresolver = "2"\n')
-                (root.parent / "dep/src/lib.rs").write_text('#[macro_export]\nmacro_rules! no { () => { compile_error!("no"); }; }\n')
+                (dep / "Cargo.toml").write_text('[package]\nname = "dep"\nversion = "0.1.0"\nedition = "2021"\n' + ("" if nested else '[workspace]\nresolver = "2"\n'))
+                (dep / "src/lib.rs").write_text('#[macro_export]\nmacro_rules! no { () => { compile_error!("no"); }; }\n')
                 command = ["cargo", "build", "--keep-going", "--color=never", "--message-format=json-diagnostic-rendered-ansi", "--target-dir", str(Path(tmp, "target"))]
                 with contextlib.redirect_stderr(io.StringIO()):
                     code, stdout, stderr = p.cargo(command, str(root / "member"), os.environ)
@@ -675,7 +681,7 @@ class Pipeline(unittest.TestCase):
         # The next version of the crate has its own release, whose targets are all planned.
         self.assertEqual(p.skipped_targets({"body": None}, ITEM), set())
 
-    def publishing(self, item, assets, body, archives, skips, latest=False):
+    def publishing(self, item, assets, body, archives, skips, latest=False, reread=None):
         """Run publish() in a directory of this run's archives, and return the uploads and the PATCH body, if any."""
         cwd = os.getcwd()
         with tempfile.TemporaryDirectory() as tmp:
@@ -690,7 +696,10 @@ class Pipeline(unittest.TestCase):
                     calls.append((path, kwargs))
                     if path == "releases/latest":
                         return {"id": 7 if latest else 99}
-                    return {"id": 7, "body": body} if path.startswith("releases/tags/") else {"id": 7, "body": None}
+                    # The release as read at publishing, and as read again after the uploads.
+                    if path.startswith("releases/tags/") or path == "releases/7":
+                        return {"id": 7, "body": reread if path == "releases/7" and reread is not None else body}
+                    return {"id": 7, "body": None}
                 listing = [[{"name": p.asset(item, t)} for t in assets]]
                 with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/demo"}), patch.object(p, "tag", return_value=item["tag"]), patch.object(p, "api", side_effect=api), patch.object(p, "run", return_value=json.dumps(listing)) as run:
                     p.publish(item)
@@ -725,6 +734,19 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(uploads, [p.asset(item, windows[0])])
         self.assertEqual(p.split_body(patched[0], "t")[1], [theirs, p.skip_record(item, windows[1], ["no windows"])])
         self.assertIsNotNone(patched_body)
+
+    def test_publish_keeps_notes_edited_during_the_uploads_and_checks_the_body_first(self):
+        windows = [t for t, _ in p.TARGETS if "windows" in t]
+        others = [t for t, _ in p.TARGETS if t not in windows]
+        item = self.skip_item(others + windows)
+        _, patched, _ = self.publishing(item, [], "Old notes.", others, {t: ["no"] for t in windows}, reread="Old notes.\n\nEdited while uploading.")
+        self.assertIn("Edited while uploading.", patched[0])
+        self.assertEqual(len(p.split_body(patched[0], "t")[1]), 2)
+        # A body the records can't fit in fails before any archive uploads or release is created.
+        calls = []
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/demo"}), patch.object(p, "tag", return_value=item["tag"]), patch.object(p, "read_skipped", return_value={t: ["no"] for t in windows}), patch.object(p, "built"), patch.object(Path, "is_file", autospec=True, side_effect=lambda path: "windows" not in path.name), patch.object(p, "api", return_value={"id": 7, "body": "x" * p.MAX_BODY}), patch.object(p, "run", side_effect=lambda *a, **k: calls.append(a) or "[[]]"), self.assertRaisesRegex(ValueError, "would pass"):
+            p.publish(item)
+        self.assertFalse([call for call in calls if call[:3] == ("gh", "release", "upload")])
 
     def test_a_skip_only_backfill_uploads_and_attests_nothing_but_a_crate_with_no_archive_fails(self):
         all_targets = [t for t, _ in p.TARGETS]

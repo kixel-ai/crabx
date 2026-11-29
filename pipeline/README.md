@@ -85,8 +85,9 @@ The pipeline skips a target only when its build fails on that crate's `compile_e
 alone. The log of that build job says so, and the release body lists each skipped target
 with its messages, in a section the pipeline owns (`<!-- crabx:skipped ... -->`; edit
 nothing inside it, and delete the whole section if it ever becomes malformed). The other
-targets publish as usual. crabx compiles a skipped target from crates.io, where the user
-sees the crate's own message. A skip counts for that version only: the next version has its
+targets publish as usual. A user on a skipped target with no other usable archive compiles the
+crate from crates.io (unless crabx is told to require an attestation), and sees the crate's own
+message. A skip counts for that version only: the next version has its
 own release, so it builds every target again unless it still rules them out.
 
 What counts, from the build's `--message-format=json` stream:
@@ -94,8 +95,11 @@ What counts, from the build's `--message-format=json` stream:
 - Every error is a `compile_error!` call of the crate's own package, in a file under its
   directory, with a message the call supplied. A call inside the crate's own `macro_rules!`
   counts, and so does `compile_error!(concat!(...))`. A call that expands from a dependency's
-  macro or `#[derive]`, and a dependency's own `compile_error!`, don't: that is the dependency
-  failing.
+  macro or `#[derive]` (including a path dependency nested in the crate's directory, or
+  `cfg_if!`), a dependency's own `compile_error!`, and one in `build.rs`, don't: use a bare
+  `#[cfg]` on the call instead.
+- Builds use all features, so a feature-gated `compile_error!` that fires under all features
+  counts too, as a skip of that target.
 - A malformed call is an ordinary error: `compile_error!()`, two arguments, or an argument
   that isn't a string. So is a `compile_error!` whose message is rustc's own "takes 1
   argument".
