@@ -28,6 +28,12 @@ that lacks glibc's linking exception. A package declaring neither
 `license` nor `license-file` fails the build, naming the package, so the dry run
 catches it before publishing.
 
+Starting with `pipeline-v1.3.0`, every binary also embeds, through
+[cargo-auditable](https://github.com/rust-secure-code/cargo-auditable), the name, version,
+and source of each package Cargo resolved for its target, in a few compressed kilobytes it never
+reads at runtime. `cargo audit bin <binary>` checks them against the RustSec advisory database,
+and `rust-audit-info` or [Syft](https://github.com/anchore/syft) reads them as is.
+
 Run `crabx init` in a public crate repository to write its caller,
 `.github/workflows/binaries.yml`:
 
@@ -149,7 +155,8 @@ Build jobs have read-only tokens and no OIDC permission, and Cargo runs without
 the runner's artifact, cache, and step-output variables. Each build job uploads
 only its target's archive, or the record of its skip in the archive's place, under a name it
 cannot overwrite. Linux build tools
-install only from hash-pinned wheels in `requirements.txt`. Only the publishing
+install only from hash-pinned wheels in `requirements.txt`, and cargo-auditable only from
+its pinned release asset for the runner, checked against the SHA-256 in `pipeline.py`. Only the publishing
 job attests and writes releases; it never runs crate code. It reads the run's
 unfiltered artifact and job lists and takes a target's archive only when exactly
 one artifact holds that target's name and the latest attempt of its build job
@@ -177,8 +184,9 @@ jobs fails explicitly.
 `.github/workflows/crabx-test.yml`, dispatched manually, builds the two-binary fixture
 on all eight targets, plus a second fixture that rules out musl and Windows with its own
 `compile_error!` while it builds on glibc Linux, so cargo-zigbuild's and Cargo's real skips
-run. It runs the publishing job's artifact checks on them, and attests the
-archives without creating tags or releases, bypassing crates.io discovery. It also runs
+run. It runs the publishing job's artifact checks on them, attests the
+archives without creating tags or releases, bypassing crates.io discovery, and reads
+each archive's embedded dependency list back with `rust-audit-info`. It also runs
 `crabx-dry-run.yml` on crabx's own checkout. Local tests
 exercise discovery, archiving, and publishing with recorded API and Cargo
 responses, classify recorded Cargo streams, and check that classification against the

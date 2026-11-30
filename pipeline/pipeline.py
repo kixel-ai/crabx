@@ -470,6 +470,41 @@ def cargo(args, cwd, env):
     return code, out, "".join(err)
 
 
+# Each build runs Cargo through cargo-auditable, which embeds the binaries' dependency list for
+# `cargo audit bin`. Its pinned release has no attestations, so each runner's asset is checked
+# against the SHA-256 its sha256.sum listed when pinned.
+AUDITABLE_VERSION = "0.7.7"
+AUDITABLE = {
+    ("Linux", "X64"): ("x86_64-unknown-linux-musl.tar.xz", "7676443367c5e33d9fb22acef63cccb5e9202de12dae1b0579995eb3e2bc7a18"),
+    ("Linux", "ARM64"): ("aarch64-unknown-linux-musl.tar.xz", "c324af56990601354bbf40080f582ba46f8ec8b807a1388e25bb7e429d285c18"),
+    ("macOS", "ARM64"): ("aarch64-apple-darwin.tar.xz", "a66ad6392861ca1abfe0b02b522622d91edf63e5d7b60f4d3088b5c23d240c72"),
+    ("Windows", "X64"): ("x86_64-pc-windows-msvc.zip", "717ba2d3ed7997c501e9987ee7c94bebf9d7219b18b185a03009420ec7029c7d"),
+    ("Windows", "ARM64"): ("aarch64-pc-windows-msvc.zip", "ad827b9c8e94de85930ba32a52d5ab5873e7b54148b4e415279b8d5f3f9eb917"),
+}
+
+
+def install_auditable(runner_os, arch, directory):
+    """Download this runner's pinned cargo-auditable into directory, failing on any other digest."""
+    if (runner_os, arch) not in AUDITABLE:
+        raise ValueError(f"no pinned cargo-auditable for {runner_os} {arch}")
+    name, digest = AUDITABLE[runner_os, arch]
+    url = f"https://github.com/rust-secure-code/cargo-auditable/releases/download/v{AUDITABLE_VERSION}/cargo-auditable-{name}"
+    with urllib.request.urlopen(url) as response:
+        data = response.read()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError(f"cargo-auditable-{name} does not match its pinned SHA-256")
+    if name.endswith(".zip"):
+        binary = zipfile.ZipFile(io.BytesIO(data)).read("cargo-auditable.exe")
+        path = directory / "cargo-auditable.exe"
+    else:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:xz") as archive:
+            binary = archive.extractfile(f"cargo-auditable-{name.removesuffix('.tar.xz')}/cargo-auditable").read()
+        path = directory / "cargo-auditable"
+    directory.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(binary)
+    path.chmod(0o755)
+
+
 def build(item, target):
     """Build and archive the crate for a target, or record that its own `compile_error!` rules the target out; returns whether it did."""
     safe(item["name"])
@@ -483,7 +518,9 @@ def build(item, target):
     bins = [safe(t["name"]) for t in packages[0]["targets"] if "bin" in t["kind"]]
     if not bins:
         raise ValueError("crate has no binaries")
-    command = ["cargo-zigbuild", "zigbuild"] if "linux" in target else ["cargo", "build"]
+    # cargo-auditable runs `cargo zigbuild` or `cargo build` with itself as the rustc wrapper, which
+    # cargo-zigbuild's own Cargo inherits.
+    command = ["cargo", "auditable", "zigbuild" if "linux" in target else "build"]
     build_target = target + ".2.28" if target.endswith("-linux-gnu") else target
     # A workspace root's manifest would otherwise build its default members. Keeping going reports
     # every failing target, so whether the crate's `compile_error!` stands alone doesn't depend on
@@ -914,6 +951,11 @@ def main():
         ruled_out = build(json.loads(os.environ["ITEM"]), os.environ["TARGET"])
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             print(f"skipped={json.dumps(ruled_out)}", file=output)
+    elif mode == "cargo-auditable":
+        directory = Path(os.environ["RUNNER_TEMP"], "cargo-auditable")
+        install_auditable(os.environ["RUNNER_OS"], os.environ["RUNNER_ARCH"], directory)
+        with open(os.environ["GITHUB_PATH"], "a") as path:
+            print(directory, file=path)
     elif mode == "verify":
         # The plan job outputs the releases as a matrix.
         verify(json.loads(os.environ["RELEASES"])["include"])

@@ -482,9 +482,37 @@ class Pipeline(unittest.TestCase):
         runner = {name: "secret" for name in p.RUNNER_ENV}
         with patch.dict(os.environ, {**runner, "PATH": "/bin"}), patch.object(p, "run", return_value=metadata) as run, patch.object(p, "cargo", side_effect=RuntimeError("stop")) as cargo, self.assertRaisesRegex(RuntimeError, "stop"):
             p.build(ITEM, "x86_64-unknown-linux-gnu")
+        # cargo-auditable wraps cargo-zigbuild, which inherits its rustc wrapper.
+        self.assertEqual(cargo.call_args.args[0][:3], ["cargo", "auditable", "zigbuild"])
         for env in [call.kwargs["env"] for call in run.call_args_list] + [cargo.call_args.args[2]]:
             self.assertFalse(p.RUNNER_ENV & env.keys())
             self.assertEqual(env["PATH"], "/bin")
+
+    def test_cargo_auditable_installs_only_its_pinned_digest(self):
+        binary = b"\x7fELF auditable"
+        tar = io.BytesIO()
+        with tarfile.open(fileobj=tar, mode="w:xz") as archive:
+            info = tarfile.TarInfo("cargo-auditable-x86_64-unknown-linux-musl/cargo-auditable")
+            info.size = len(binary)
+            archive.addfile(info, io.BytesIO(binary))
+        zipped = io.BytesIO()
+        with zipfile.ZipFile(zipped, "w") as archive:
+            archive.writestr("cargo-auditable.exe", binary)
+        for runner, data, filename in ((("Linux", "X64"), tar.getvalue(), "cargo-auditable"), (("Windows", "X64"), zipped.getvalue(), "cargo-auditable.exe")):
+            name = p.AUDITABLE[runner][0]
+            with self.subTest(runner), tempfile.TemporaryDirectory() as tmp, patch.object(p.urllib.request, "urlopen", return_value=io.BytesIO(data)) as urlopen:
+                with patch.dict(p.AUDITABLE, {runner: (name, hashlib.sha256(data).hexdigest())}):
+                    p.install_auditable(*runner, Path(tmp, "bin"))
+                self.assertEqual(urlopen.call_args.args[0], f"https://github.com/rust-secure-code/cargo-auditable/releases/download/v{p.AUDITABLE_VERSION}/cargo-auditable-{name}")
+                self.assertEqual(Path(tmp, "bin", filename).read_bytes(), binary)
+                # The real pin doesn't match this stand-in, so nothing more is written.
+                shutil.rmtree(Path(tmp, "bin"))
+                urlopen.return_value = io.BytesIO(data)
+                with self.assertRaisesRegex(ValueError, "pinned SHA-256"):
+                    p.install_auditable(*runner, Path(tmp, "bin"))
+                self.assertFalse(Path(tmp, "bin").exists())
+        with self.assertRaisesRegex(ValueError, "no pinned cargo-auditable"):
+            p.install_auditable("Linux", "X86", Path("unused"))
 
     def test_uploads_and_downloads_cover_every_target(self):
         root = Path(__file__).parents[1]
@@ -680,7 +708,8 @@ class Pipeline(unittest.TestCase):
         summary["message"].update(message="aborting due to 1 previous error", spans=[])
         self.assertEqual(self.classify("direct", [message, json.dumps(summary), finished], "error: could not compile `app` (bin \"app\") due to 1 previous error; 2 warnings emitted\nwarning: build failed, waiting for other jobs to finish...\n"), ["app does not support unix"])
 
-    @unittest.skipUnless(shutil.which("cargo"), "needs Cargo")
+    # Builds run rustc through cargo-auditable's wrapper, so the classifier must agree with what it reports.
+    @unittest.skipUnless(shutil.which("cargo-auditable"), "needs cargo-auditable")
     def test_the_classifier_agrees_with_the_compiler_in_use(self):
         gate = "#[cfg(not(any()))]\n"
         for case, source, expected in (
@@ -710,7 +739,7 @@ class Pipeline(unittest.TestCase):
                 (root / "member/src/main.rs").write_text(source + "\nfn main() {}\n")
                 (dep / "Cargo.toml").write_text('[package]\nname = "dep"\nversion = "0.1.0"\nedition = "2021"\n' + ("" if nested else '[workspace]\nresolver = "2"\n'))
                 (dep / "src/lib.rs").write_text('#[macro_export]\nmacro_rules! no { () => { compile_error!("no"); }; }\n')
-                command = ["cargo", "build", "--keep-going", "--color=never", "--message-format=json-diagnostic-rendered-ansi", "--target-dir", str(Path(tmp, "target"))]
+                command = ["cargo", "auditable", "build", "--keep-going", "--color=never", "--message-format=json-diagnostic-rendered-ansi", "--target-dir", str(Path(tmp, "target"))]
                 with contextlib.redirect_stderr(io.StringIO()):
                     code, stdout, stderr = p.cargo(command, str(root / "member"), os.environ)
                 metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version=1"], cwd=root / "member", text=True))
