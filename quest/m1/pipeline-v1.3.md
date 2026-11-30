@@ -8,6 +8,8 @@ dependency list with cargo-auditable. `crabx init`, `release.yml`, and both exam
 
 ## Plan
 
+Decided 2026-11-30 (maintainer, /quest-run): ✅ keep this follow-up (rejected: drop).
+
 Follow `pipeline/README.md`'s release flow on the commit that merged cargo-auditable builds:
 dispatch `crabx-test.yml` on it, including its `audit` job, and verify each archive with
 `gh attestation verify`. Then the pins PR points `src/binaries.yml`,
