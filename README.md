@@ -85,7 +85,9 @@ dynamically linked musl build counts as missing.
 crabx uses binstalk's release discovery, archive layouts, and signature verification.
 It never installs into `~/.cargo/bin`. A release with no usable prebuilt binary for this
 platform compiles with `cargo install --locked` into crabx's cache instead, saying so on
-stderr. An invalid `pkg-url` stops release discovery. Pass `--build` to compile explicitly.
+stderr. An invalid `pkg-url` stops release discovery. Pass `--build` to compile explicitly,
+or `--no-build` (or set `CRABX_NO_BUILD=1`) to fail instead of compiling, such as in CI, which
+also skips releases crabx compiled earlier.
 Trust failures never fall back to compiling.
 
 ## Launchers
@@ -131,6 +133,7 @@ Options go before the crate, or for `crabx install`, after `install` and before 
 | `--build` | Compile with `cargo install --locked` instead of downloading a binary. |
 | `--allow-quickinstall` | Allow cargo-quickinstall's third-party builds after the author's releases. |
 | `--require-attestation` | Refuse any release without a verified attestation, even on a crate's first run. |
+| `--no-build`, `CRABX_NO_BUILD` | Fail instead of compiling a release with no usable prebuilt binary; unlike `--require-attestation`, unattested releases still run. The variable takes `1` or `true`, and `0`, `false`, or empty to allow compiling. |
 | `--minimum-release-age DURATION`, `CRABX_MINIMUM_RELEASE_AGE` | Skip an unpinned crate's releases younger than this (default `24h`, `0s` for none). |
 | `GH_TOKEN`, `GITHUB_TOKEN` | Raise GitHub's API rate limit for release discovery and attestations; crabx sends them only to `api.github.com`, but the program it runs inherits them. |
 | `CRABX_INSTALL_DIR` | Where `crabx install`, `install.sh`, and `install.ps1` put crabx and launchers (default `~/.local/bin`). |

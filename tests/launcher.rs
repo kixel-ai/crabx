@@ -37,6 +37,7 @@ fn run(temp: &Path, program: &Path, args: &[&str]) -> Output {
 		.env("HTTPS_PROXY", "http://127.0.0.1:1")
 		.env_remove("CRABX_REFRESH")
 		.env_remove("CRABX_MINIMUM_RELEASE_AGE")
+		.env_remove("CRABX_NO_BUILD")
 		.output()
 		.unwrap()
 }
@@ -204,6 +205,31 @@ fn launchers_replay_require_attestation() {
 }
 
 #[test]
+fn launchers_replay_no_build() {
+	let temp = tempfile::tempdir().unwrap();
+	let temp = temp.path();
+	let root = setup(temp);
+	let crabx = Path::new(env!("CARGO_BIN_EXE_crabx"));
+	let output = run(temp, crabx, &["install", "--no-build", "fixture@1.2.3"]);
+	assert!(output.status.success(), "{}", stderr(&output));
+	assert_eq!(
+		recorded(temp, "fixture"),
+		["--bin=fixture", "--no-build", "fixture@1.2.3"]
+	);
+	assert_eq!(run(temp, &temp.join("bin/fixture"), &[]).status.code(), Some(37));
+	// Had the launcher dropped the flag, it would run this compiled fallback.
+	let fallback =
+		r#"{"version":"1.2.3","bins":["fixture"],"source":"cargo install --locked (no usable prebuilt release)"}"#;
+	fs::write(root.join("1.2.3/record.json"), fallback).unwrap();
+	assert_eq!(run(temp, &temp.join("bin/fixture"), &[]).status.code(), Some(1));
+	// And an install under --no-build refuses one too, rather than linking it.
+	fs::remove_file(temp.join("bin/fixture")).unwrap();
+	let output = run(temp, crabx, &["install", "--no-build", "fixture@1.2.3"]);
+	assert_eq!(output.status.code(), Some(1));
+	assert!(!temp.join("bin/fixture").exists());
+}
+
+#[test]
 fn a_launchers_refresh_runs_no_crate() {
 	let temp = tempfile::tempdir().unwrap();
 	let temp = temp.path();
@@ -220,6 +246,7 @@ fn a_launchers_refresh_runs_no_crate() {
 		.env("HTTPS_PROXY", format!("http://{address}"))
 		.env_remove("CRABX_REFRESH")
 		.env_remove("CRABX_MINIMUM_RELEASE_AGE")
+		.env_remove("CRABX_NO_BUILD")
 		.output()
 		.unwrap();
 	assert!(output.status.success(), "{}", stderr(&output));
@@ -258,6 +285,7 @@ fn a_launchers_refresh_runs_no_crate() {
 		.env("HTTPS_PROXY", format!("http://{address}"))
 		.env_remove("CRABX_REFRESH")
 		.env_remove("CRABX_MINIMUM_RELEASE_AGE")
+		.env_remove("CRABX_NO_BUILD")
 		.output()
 		.unwrap();
 	assert_eq!(output.status.code(), Some(37), "{}", stderr(&output));
