@@ -19,7 +19,10 @@ Changes to make:
   - Private vulnerability reporting instructions (GitHub Security Advisories for `kixel-ai/crabx`).
   - Concise threat model and trust boundaries:
     - What crabx verifies (Sigstore/GitHub attestations with TUF roots, repository/tag/crate/version/runner binding, attestation ratchet, 24h release-age delay, bounded streaming/unpacking, Cargo checkout isolation, build-job vs publish-job credential separation).
-    - Explicit trust boundaries and non-goals: `curl | sh` / `curl.exe | iex` trust HTTPS + `crabx.kixel.me` + GitHub Releases directly (unlike `@kixel/crabx` on npm, whose archives `release.py` verifies against attestations before publishing, or `cargo install --locked crabx`); first-run unattested author releases are allowed unless `--require-attestation` is passed; build jobs in `crabx-build.yml` share one runner per target and the hard credential boundary is the separate `publish` job.
+    - Explicit trust boundaries and non-goals:
+      - `curl | sh` / `curl.exe | iex` trust HTTPS + `crabx.kixel.me` + GitHub Releases directly (unlike `@kixel/crabx` on npm, whose archives `release.py` verifies against attestations before publishing, or `cargo install --locked crabx`).
+      - First-run unattested author releases are allowed unless `--require-attestation` is passed.
+      - In `crabx-build.yml`, each `(crate, version, target)` builds in its own read-only matrix job, while GitHub Actions artifact storage is scoped to the whole workflow run (so a compromised build job could tamper with artifacts within the same repository's run); the hard credential boundary is the separate `publish` job, which runs no crate code and is the only job holding write and attestation permissions.
   - A short factual "Verify crabx's own releases" reference (how to inspect a release archive's provenance or npm package signatures if desired) without recommending switching to other tools.
   - Note that [audit-invariants](/quest/m1/audit-invariants.md) can link its invariant-to-test matrix here once run.
 - **`README.md` and `src/cli.rs`**:
