@@ -473,13 +473,13 @@ def cargo(args, cwd, env):
 # Each build runs Cargo through cargo-auditable, which embeds the binaries' dependency list for
 # `cargo audit bin`. Its pinned release has no attestations, so each runner's asset is checked
 # against the SHA-256 its sha256.sum listed when pinned.
-AUDITABLE_VERSION = "0.7.7"
+AUDITABLE_VERSION = "0.7.8"
 AUDITABLE = {
-    ("Linux", "X64"): ("x86_64-unknown-linux-musl.tar.xz", "7676443367c5e33d9fb22acef63cccb5e9202de12dae1b0579995eb3e2bc7a18"),
-    ("Linux", "ARM64"): ("aarch64-unknown-linux-musl.tar.xz", "c324af56990601354bbf40080f582ba46f8ec8b807a1388e25bb7e429d285c18"),
-    ("macOS", "ARM64"): ("aarch64-apple-darwin.tar.xz", "a66ad6392861ca1abfe0b02b522622d91edf63e5d7b60f4d3088b5c23d240c72"),
-    ("Windows", "X64"): ("x86_64-pc-windows-msvc.zip", "717ba2d3ed7997c501e9987ee7c94bebf9d7219b18b185a03009420ec7029c7d"),
-    ("Windows", "ARM64"): ("aarch64-pc-windows-msvc.zip", "ad827b9c8e94de85930ba32a52d5ab5873e7b54148b4e415279b8d5f3f9eb917"),
+    ("Linux", "X64"): ("x86_64-unknown-linux-musl.tar.xz", "6de0005fc0d414551da45d679bca258565d521ff8ee51c9da10ceed6b957a033"),
+    ("Linux", "ARM64"): ("aarch64-unknown-linux-musl.tar.xz", "3a84e9242f1309e519e7eeb941e08c7857ca62ce663913c222a73481120461a5"),
+    ("macOS", "ARM64"): ("aarch64-apple-darwin.tar.xz", "1bbebe331e6e3f97e9dbfdf9394b2604c725b80aafa66c5c991b89478f92f3c7"),
+    ("Windows", "X64"): ("x86_64-pc-windows-msvc.zip", "c6c104a0f9d9ca84d907eff894a07ac8d21072fd30b243b989849548da46904f"),
+    ("Windows", "ARM64"): ("aarch64-pc-windows-msvc.zip", "ad556313642a13e4f883b86f137299873f304fbd0bcfe25daee3860c25b3193d"),
 }
 
 

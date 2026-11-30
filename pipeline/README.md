@@ -30,7 +30,8 @@ catches it before publishing.
 
 Starting with `pipeline-v1.3.0`, every binary also embeds, through
 [cargo-auditable](https://github.com/rust-secure-code/cargo-auditable), the name, version,
-and source of each package Cargo resolved for its target, in a few compressed kilobytes it never
+and source of each package Cargo resolved to build it for its target, build dependencies included
+and marked as such, so it lists more than the notices file, in a few compressed kilobytes it never
 reads at runtime. `cargo audit bin <binary>` checks them against the RustSec advisory database,
 and `rust-audit-info` or [Syft](https://github.com/anchore/syft) reads them as is.
 
