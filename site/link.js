@@ -19,7 +19,8 @@ function workflow(template, branch) {
 // slash, and .git suffix.
 function parseRepo(value) {
 	let path = value.trim();
-	if (/^https:\/\/github\.com\//i.test(path)) path = new URL(path).pathname.slice(1);
+	// Strip the prefix, query, and fragment as text: URL parsing would resolve `..` segments first.
+	if (/^https:\/\/github\.com\//i.test(path)) path = path.slice("https://github.com/".length).replace(/[?#].*$/, "");
 	path = path.replace(/\/$/, "");
 	if (path.endsWith(".git")) path = path.slice(0, -".git".length);
 	const parts = path.split("/");
