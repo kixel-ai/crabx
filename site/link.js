@@ -15,9 +15,12 @@ function workflow(template, branch) {
 }
 
 // The `[owner, repo]` a pasted `owner/repo` or GitHub URL names, or null when it names none.
-// Accepts an optional https://github.com/ prefix, trailing slash, and .git suffix.
+// Accepts an optional https://github.com/ prefix (ignoring a URL's query and fragment), trailing
+// slash, and .git suffix.
 function parseRepo(value) {
-	let path = value.trim().replace(/^https:\/\/github\.com\//i, "").replace(/\/$/, "");
+	let path = value.trim();
+	if (/^https:\/\/github\.com\//i.test(path)) path = new URL(path).pathname.slice(1);
+	path = path.replace(/\/$/, "");
 	if (path.endsWith(".git")) path = path.slice(0, -".git".length);
 	const parts = path.split("/");
 	const [owner, repo] = parts;

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
-const link = vm.createContext({});
+const link = vm.createContext({ URL });
 vm.runInContext(read("link.js"), link);
 const template = read("../src/binaries.yml");
 
@@ -57,6 +57,8 @@ test("accepts owner/repo or its GitHub URL", () => {
 		"https://github.com/kixel-ai/crabx/",
 		"https://github.com/kixel-ai/crabx.git",
 		"HTTPS://GitHub.com/kixel-ai/crabx",
+		"https://github.com/kixel-ai/crabx#readme",
+		"https://github.com/kixel-ai/crabx/?tab=readme-ov-file#crabx",
 	]) {
 		assert.equal(parse(value), "kixel-ai/crabx", value);
 	}
@@ -71,6 +73,10 @@ test("accepts owner/repo or its GitHub URL", () => {
 		"https://github.com/kixel-ai",
 		"github.com/kixel-ai/crabx",
 		"../crabx",
+		"kixel-ai/crabx#readme",
+		"https://github.com/kixel-ai/crabx/tree/main#readme",
+		"https://github.com:8443/kixel-ai/crabx",
+		"https://github.com/kixel-ai/cr%61bx",
 	]) {
 		assert.equal(parse(value), null, value);
 	}

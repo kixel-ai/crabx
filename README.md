@@ -21,7 +21,7 @@ crabx moq-cli --help
 - [Release age and caching](#release-age-and-caching)
 - [For maintainers](#for-maintainers)
 - [Development and releases](#development-and-releases)
-- [Security](SECURITY.md)
+- [Security](https://github.com/kixel-ai/crabx/blob/main/SECURITY.md)
 
 ## Install
 
@@ -42,9 +42,9 @@ so add it there yourself before running `crabx` by name. Prebuilt crabx covers x
 Linux (2.28 or later), macOS, and Windows; elsewhere, such as on musl, use `cargo install`.
 
 The `curl | sh` and `curl.exe | iex` lines trust HTTPS, `crabx.kixel.me`, and GitHub Releases
-directly, with no attestation check. The npm packages' archives are verified against their
-attestations before they are published, and `cargo install --locked crabx` compiles crabx from
-crates.io. [SECURITY.md](SECURITY.md) describes these boundaries and how to verify crabx's own
+directly, with no attestation check. The GitHub Release archives the npm packages are built from
+are verified against their attestations before the packages are published, and `cargo install --locked crabx` compiles crabx from
+crates.io. [SECURITY.md](https://github.com/kixel-ai/crabx/blob/main/SECURITY.md) describes these boundaries and how to verify crabx's own
 releases.
 
 Crates follow the installer, each installed with `crabx install` once crabx is: name them as arguments,
@@ -128,14 +128,14 @@ Options go before the crate, or for `crabx install`, after `install` and before 
 | `--allow-quickinstall` | Allow cargo-quickinstall's third-party builds after the author's releases. |
 | `--require-attestation` | Refuse any release without a verified attestation, even on a crate's first run. |
 | `--minimum-release-age DURATION`, `CRABX_MINIMUM_RELEASE_AGE` | Skip an unpinned crate's releases younger than this (default `24h`, `0s` for none). |
-| `GH_TOKEN`, `GITHUB_TOKEN` | Raise GitHub's API rate limit for release discovery and attestations; sent only to `api.github.com`. |
+| `GH_TOKEN`, `GITHUB_TOKEN` | Raise GitHub's API rate limit for release discovery and attestations; crabx sends them only to `api.github.com`, but the program it runs inherits them. |
 | `CRABX_INSTALL_DIR` | Where `crabx install`, `install.sh`, and `install.ps1` put crabx and launchers (default `~/.local/bin`). |
 | `CRABX_VERSION` | The crabx version `install.sh` and `install.ps1` install (default: the newest stable one). |
 | `CRABX_INSTALL` | Space-separated crates `install.sh` and `install.ps1` install after crabx. |
 
 ## Trust and verification
 
-[SECURITY.md](SECURITY.md) summarizes the threat model; these are the full rules.
+[SECURITY.md](https://github.com/kixel-ai/crabx/blob/main/SECURITY.md) summarizes the threat model; these are the full rules.
 
 ### Attestations
 

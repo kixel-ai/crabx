@@ -23,14 +23,16 @@ author's attested release runs.
   signature, digest, and transparency log or RFC 3161 time against Sigstore's production root or
   GitHub's, both refreshed through TUF. A malformed bundle or an API or verification failure is an
   error, never a fallback.
-- **Signer binding**: certificates must name the crate's repository and either its own workflow or
-  crabx's pipeline (`.github/workflows/crabx.yml` in this repository), from a tag matching the
-  release or, for the pipeline only, a branch whose signed provenance names the requested crate,
-  version, and a GitHub-hosted runner. Every GitHub origin a download touches, including
+- **Signer binding**: workflow certificates must name the crate's repository and either its own
+  workflow or crabx's pipeline (`.github/workflows/crabx.yml` in this repository), from a tag
+  matching the release or, for the pipeline only, a branch whose signed provenance names the
+  requested crate, version, and a GitHub-hosted runner. GitHub's own release attestations must
+  carry GitHub's release-service identity and sign the crate's repository and matching release tag. Every GitHub origin a download touches, including
   redirects, must be that repository, and the release's tag must name the requested version.
 - **Attestation ratchet**: once crabx has verified an attestation for any of a crate's author
   releases, it refuses to cache or run an unattested one, since GitHub answers an archive swapped
-  for an unattested one as if it were never attested.
+  for an unattested one as if it were never attested. Before that first verified attestation, such
+  a swapped archive runs; see the trust boundaries below.
 - **Release age**: an unpinned run picks only releases published at least 24 hours ago by
   crates.io's `pubtime`, and a yank stops a release from running unpinned once a refresh sees it.
 - **Bounded input**: every download, unpack, index file, signature, and attestation response has a
@@ -50,12 +52,15 @@ the full rules.
 
 - **Shell installers**: `curl ... install.sh | sh` and `curl.exe ... install.ps1 | iex` run
   whatever `crabx.kixel.me` serves over HTTPS, and the binary they fetch from GitHub Releases, with
-  no attestation check. By contrast, `release.py` verifies each `@kixel/crabx` npm package's
-  archive against its attestation before publishing it through npm Trusted Publishing, and
-  `cargo install --locked crabx` compiles crabx from crates.io.
+  no attestation check. By contrast, `release.py` verifies the GitHub Release archives the
+  `@kixel/crabx` npm packages are built from against their attestations, then publishes the
+  packages through npm Trusted Publishing, which adds npm provenance; `cargo install --locked crabx`
+  compiles crabx from crates.io.
 - **Unattested first runs**: a crate whose releases carry no attestation, or are hosted outside
-  GitHub, runs until crabx has verified an attestation for it. Pass `--require-attestation` to
-  refuse any release without one from the first run.
+  GitHub, runs until crabx has verified an attestation for it. Since crabx looks attestations up
+  by the downloaded archive's digest, this includes a crate that does attest, whose archive was
+  swapped for an unattested one before this machine first verified one of its attestations. Pass
+  `--require-attestation` to refuse any release without one from the first run.
 - **Pipeline artifacts**: in `crabx-build.yml`, each `(crate, version, target)` builds in its own
   read-only matrix job, but GitHub Actions artifact storage is scoped to the whole workflow run,
   so a build job that subverts its runner could replace another target's artifact in the same
@@ -67,14 +72,21 @@ the full rules.
 
 ## Verify crabx's own releases
 
-crabx's release archives are attested by its pipeline on `main`. With GitHub's CLI:
+crabx's release archives are attested by its pipeline on `main`. The signer alone doesn't name a
+release, since every crabx release is signed by the same workflow, so check that the signed
+provenance names the `crabx` crate and the version you expect, as `release.py` does. With GitHub's
+CLI and `jq`:
 
 ```sh
 gh release download crabx-v0.2.1 -R kixel-ai/crabx -p 'crabx-x86_64-unknown-linux-gnu-v0.2.1.tgz'
 gh attestation verify crabx-x86_64-unknown-linux-gnu-v0.2.1.tgz --repo kixel-ai/crabx \
   --signer-workflow kixel-ai/crabx/.github/workflows/crabx.yml --source-ref refs/heads/main \
-  --deny-self-hosted-runners
+  --deny-self-hosted-runners --format json |
+  jq -e '.[].verificationResult.statement.predicate.buildDefinition.externalParameters
+    | select(.crate == "crabx" and .version == "0.2.1")'
 ```
+
+Both commands must succeed; `jq -e` fails when no attestation names that crate and version.
 
 The npm packages carry npm provenance from Trusted Publishing; `npm audit signatures` checks the
 registry signatures and provenance of `@kixel/crabx` packages in a project that installed them.
