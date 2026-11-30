@@ -21,7 +21,3 @@ Follow the release steps at the end of `pipeline/README.md`:
 An agent can take steps 1-3. Pushing the tag is irreversible, so the pins PR adds a
 `Maintainer (action):` wait for it, as the `pipeline-v1.1.0` quest did. That wait is
 cleared when `git ls-remote origin 'refs/tags/pipeline-v1.2.0^{}'` prints the pinned commit.
-
-## Required
-
-- [Bundle license notices](/quest/m1/pipeline-notices.md) - the release holds them.

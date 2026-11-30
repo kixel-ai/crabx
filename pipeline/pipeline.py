@@ -1,7 +1,10 @@
 """Build crates.io releases and publish binstall-compatible archives."""
 
 import datetime
+import functools
 import hashlib
+import html.parser
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -39,6 +42,16 @@ RUNNER_ENV = {
 }
 # GitHub's largest release asset; no verified archive is staged past it.
 MAX_ASSET = 2 * 1024**3
+# The file beside each archive's binaries naming the licenses of everything compiled into them.
+NOTICES = "THIRD-PARTY-NOTICES.txt"
+# A package's root files and directories that hold its license texts, and those that hold its other
+# notices, matched by uppercase name prefix.
+LICENSE_TEXTS = ("LICENSE", "LICENCE", "COPYING")
+LICENSE_FILES = LICENSE_TEXTS + ("NOTICE", "COPYRIGHT")
+# Standard license texts, for a package that ships none, from SPDX's license list v3.29.0.
+SPDX_TEXT = "https://raw.githubusercontent.com/spdx/license-list-data/31ba1a50e5397e00a304dbadc76531740e89ee48/text/"
+# What a glibc source says to grant unlimited permission to link and distribute it, so its object needs no notice.
+GLIBC_EXCEPTION = "unlimited permission to link the compiled version of this file with other programs, and to distribute those programs"
 # A skipped target's record is shown in the release body, so it is small and single-line.
 # GitHub caps a release body at 125000 characters.
 MAX_SKIP_MESSAGES = 8
@@ -495,11 +508,190 @@ def build(item, target):
         for filename in files:
             if interpreter(release / filename, target):
                 raise ValueError(f"{filename} for {target} links dynamically; a musl build must be static, so drop whatever links it dynamically")
+    text = notices(item, target, manifest, env).encode()
     root = asset(item, target).removesuffix(".tgz")
     with tarfile.open(out / asset(item, target), "w:gz") as archive:
         for filename in files:
             archive.add(release / filename, arcname=root + "/" + filename)
+        info = tarfile.TarInfo(root + "/" + NOTICES)
+        info.size, info.mode, info.mtime = len(text), 0o644, int(datetime.datetime.now().timestamp())
+        archive.addfile(info, io.BytesIO(text))
     return False
+
+
+def notices(item, target, manifest, env):
+    """The notices file for target's binaries: every package linked into them, the standard library, and libc."""
+    cwd = str(Path(manifest).parent)
+    # The resolve the build used, with the target's dependencies and every feature. Features unify
+    # across the workspace here, so a package only another member's features enable is listed too.
+    metadata = json.loads(run("cargo", "metadata", "--locked", "--all-features", "--format-version=1", "--filter-platform", target, "--manifest-path", manifest, cwd=cwd, env=env))
+    sections = [f"Licenses and notices for {item['name']} {item['version']}'s binaries for {target}: the crate, each package\ncompiled into them, Rust's standard library, and the C library code they link statically.\n"]
+    sections += [package_notice(package) for package in linked(metadata, item)]
+    sections.append(stdlib_notice(Path(run("rustc", "--print", "sysroot", cwd=cwd, env=env))))
+    if "linux" in target:
+        sections.append(libc_notice(target, *zig(env)))
+    return "\n".join(section for section in sections if section)
+
+
+def linked(metadata, item):
+    """The crate's package and each package its binaries link: normal dependencies, never build dependencies or proc-macros."""
+    packages = {package["id"]: package for package in metadata["packages"]}
+    roots = [id for id in metadata["workspace_members"] if packages[id]["name"] == item["name"] and packages[id]["version"] == item["version"]]
+    if len(roots) != 1:
+        raise ValueError("published crate does not match checked-out commit")
+    # --filter-platform has already dropped dependencies of other targets.
+    deps = {node["id"]: [dep["pkg"] for dep in node["deps"] if any(kind["kind"] is None for kind in dep["dep_kinds"])] for node in metadata["resolve"]["nodes"]}
+    # A proc-macro runs in the compiler, so neither it nor its dependencies link, though the
+    # crate itself may export one beside its binaries.
+    proc_macro = {id for id, package in packages.items() if any("proc-macro" in t["kind"] for t in package["targets"])}
+    seen, queue = set(), list(roots)
+    while queue:
+        id = queue.pop()
+        if id not in seen:
+            seen.add(id)
+            queue += [dep for dep in deps[id] if dep not in proc_macro]
+    return sorted((packages[id] for id in seen), key=lambda package: (package["name"], package["version"]))
+
+
+def package_notice(package):
+    """A package's license expression and the license and notice files it ships, plus its licenses' standard texts if none is a license."""
+    name = f"{package['name']} {package['version']}"
+    if not package.get("license") and not package.get("license_file"):
+        raise ValueError(f"{name} declares neither license nor license-file, so its binaries can't carry its notices")
+    root = Path(package["manifest_path"]).parent
+    # Root files and directories, such as a REUSE LICENSES/ or a LICENSE-THIRD-PARTY/, by their path in the package.
+    files = {}
+    for entry in root.iterdir():
+        if entry.name.upper().startswith(LICENSE_FILES):
+            for path in [entry] if entry.is_file() else sorted(entry.rglob("*")):
+                if path.is_file():
+                    files[path.relative_to(root).as_posix()] = path
+    if package.get("license_file"):
+        path = root / package["license_file"]
+        if not path.is_file():
+            raise ValueError(f"{name}'s license-file {package['license_file']} is missing")
+        files[Path(os.path.normpath(package["license_file"])).as_posix()] = path
+    lines = [f"{'=' * 80}\n{name}"]
+    if package.get("license"):
+        lines.append(f"License: {package['license']}")
+    if package.get("repository"):
+        lines.append(f"Repository: {package['repository']}")
+    # A license template, such as a REUSE LICENSES/MIT.txt, may leave its copyright holders blank.
+    if package.get("authors"):
+        lines.append(f"Authors: {', '.join(package['authors'])}")
+    texts = [(title, text(files[title].read_bytes())) for title in sorted(files)]
+    # A NOTICE or COPYRIGHT file attributes code but doesn't hold the license it names, and a
+    # directory named for third parties, such as LICENSE-THIRD-PARTY/, holds others' licenses.
+    own = [title for title in files if title.upper().startswith(LICENSE_TEXTS) and "THIRD" not in title.split("/", 1)[0].upper()]
+    if not package.get("license_file") and not own:
+        lines.append(f"{package['name']} ships no license text, so each of its licenses' standard texts follows.")
+        texts += [(f"{id} (standard text)", spdx(id)) for id in license_ids(package["license"])]
+    return "\n".join(lines) + "\n" + "".join(f"\n{'-' * 8} {title}\n\n{body.rstrip()}\n" for title, body in texts)
+
+
+def text(data):
+    # Old license files are sometimes Latin-1, which decodes any byte.
+    try:
+        return data.decode()
+    except UnicodeDecodeError:
+        return data.decode("latin-1")
+
+
+def license_ids(expression):
+    """Each license and exception an SPDX expression names, in order, reading Cargo's old `/` as OR."""
+    ids = []
+    for token in re.split(r"[\s()/]+", expression):
+        if token and token not in ("AND", "OR", "WITH") and token not in ids:
+            ids.append(token)
+    return ids
+
+
+@functools.cache
+def spdx(id):
+    """SPDX's standard text of a license or exception, which may be a deprecated identifier."""
+    if not re.fullmatch(r"[A-Za-z0-9.+-]+", id):
+        raise ValueError(f"{id!r} is not an SPDX license identifier, and its package ships no license text")
+    for path in (id, "deprecated_" + id):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(SPDX_TEXT + path + ".txt", headers={"User-Agent": "crabx-release-pipeline"}), timeout=60) as response:
+                return text(response.read())
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                raise
+    raise ValueError(f"SPDX has no standard text for {id}, and its package ships no license text")
+
+
+def stdlib_notice(sysroot):
+    """The standard library's notices, as the toolchain that built the binaries ships them."""
+    path = sysroot / "share/doc/rust/COPYRIGHT-library.html"
+    if not path.is_file():
+        raise ValueError(f"{path} is missing; build with Rust 1.85 or later, whose rustc ships the standard library's notices")
+    parser = HtmlText()
+    parser.feed(path.read_text())
+    return f"{'=' * 80}\nRust standard library\n\n{parser.text()}\n"
+
+
+class HtmlText(html.parser.HTMLParser):
+    """An HTML document's text, kept as laid out in its source, as Rust's notices preformat license texts."""
+
+    SKIP = {"title", "style", "script"}
+
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+        self.skipping = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self.skipping.append(tag)
+
+    def handle_endtag(self, tag):
+        if self.skipping and self.skipping[-1] == tag:
+            self.skipping.pop()
+
+    def handle_data(self, data):
+        if not self.skipping:
+            self.parts.append(data)
+
+    def text(self):
+        lines = [line.rstrip() for line in "".join(self.parts).splitlines()]
+        return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+def zig(env):
+    """The library directory and version of the zig cargo-zigbuild links with, which it finds as `python3 -m ziglang` first."""
+    output = run("python3", "-m", "ziglang", "env", env=env)
+    found = [re.search(rf'^\s*\.{key} = ("[^"\n]*"),$', output, re.M) for key in ("lib_dir", "version")]
+    if not all(found):
+        raise ValueError("`python3 -m ziglang env` names no lib_dir and version")
+    return Path(json.loads(found[0][1])), json.loads(found[1][1])
+
+
+def libc_notice(target, lib, version):
+    """Notices for the C library code a Linux binary links statically: all of musl, or glibc's startup files."""
+    if target.endswith("-musl"):
+        return f"{'=' * 80}\nmusl libc\nLicense: MIT\n\n{(lib / 'libc/musl/COPYRIGHT').read_text().rstrip()}\n"
+    # Zig ships only the glibc sources it compiles into a binary's startup objects, Scrt1.o and
+    # libc_nonshared.a, so each is checked but other architectures' entry points. The rest of glibc
+    # links dynamically.
+    glibc = lib / "libc/glibc"
+    arch = target.split("-", 1)[0]
+    sources = sorted(path for path in glibc.rglob("*") if path.suffix in (".c", ".S", ".s") and path.is_file())
+    sources = [path for path in sources if not (path.relative_to(glibc).parts[0] == "sysdeps" and path.name.startswith("start") and path.relative_to(glibc).parts[1] != arch)]
+    if not any(path.name.startswith("start") for path in sources):
+        raise ValueError(f"zig's lib has no glibc entry point for {arch}")
+    uncovered = [(path.relative_to(glibc).as_posix(), path.read_text()) for path in sources if GLIBC_EXCEPTION not in " ".join(path.read_text().split())]
+    if not uncovered:
+        return ""
+    names = ", ".join(source for source, _ in uncovered)
+    body = "".join(f"\n{'-' * 8} {source}\n\n{content.rstrip()}\n" for source, content in uncovered)
+    return (
+        f"{'=' * 80}\nGNU C Library startup code\nLicense: LGPL-2.1-or-later\n\n"
+        f"The binaries may link {names} from the GNU C Library as zig {version} ships it,\n"
+        f"under LGPL-2.1-or-later without glibc's linking exception. Each one's complete source follows; zig\n"
+        f"ships it in lib/libc/glibc (https://codeberg.org/ziglang/zig), from https://sourceware.org/glibc/.\n{body}"
+        f"\n{'-' * 8} LGPL-2.1-or-later (standard text)\n\n{spdx('LGPL-2.1-or-later').rstrip()}\n"
+    )
 
 
 def interpreter(path, target):

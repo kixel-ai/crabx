@@ -160,7 +160,7 @@ class Pipeline(unittest.TestCase):
                     release = Path("target", target, "release")
                     release.mkdir(parents=True, exist_ok=True)
                     (release / "demo").write_bytes(binary)
-                    with patch.object(p, "run", return_value=json.dumps(metadata)), patch.object(p, "cargo", return_value=(0, [], "")):
+                    with patch.object(p, "run", return_value=json.dumps(metadata)), patch.object(p, "cargo", return_value=(0, [], "")), patch.object(p, "notices", return_value=""):
                         if error is None:
                             p.build(ITEM, target)
                             continue
@@ -170,6 +170,145 @@ class Pipeline(unittest.TestCase):
                     self.assertFalse(Path("archives", p.asset(ITEM, target)).exists())
             finally:
                 os.chdir(cwd)
+
+    def workspace(self, tmp, demo_license='license = "MIT OR Apache-2.0"'):
+        """A crate whose dependencies cover each kind, all path dependencies, so Cargo resolves it offline."""
+        crates = {
+            "demo": (f'{demo_license}\n[features]\nextra = ["dep:feat"]\n[dependencies]\nplain = {{ path = "../plain" }}\nfeat = {{ path = "../feat", optional = true }}\nderive = {{ path = "../derive" }}\nbare = {{ path = "../bare" }}\nnoticed = {{ path = "../noticed" }}\nvendors = {{ path = "../vendors" }}\ncustom = {{ path = "../custom" }}\n'
+                     '[target.\'cfg(windows)\'.dependencies]\nwinonly = { path = "../winonly" }\n[build-dependencies]\nbuilder = { path = "../builder" }\n[dev-dependencies]\ndevonly = { path = "../devonly" }\n',
+                     {"LICENSE-MIT": "demo MIT\n", "NOTICE": "demo notice\n", "src/main.rs": "fn main() {}\n"}),
+            "plain": ('license = "MIT"\n', {"LICENSE": "plain license\n", "LICENSE-THIRD-PARTY/vendored/MIT": "vendored MIT\n", "src/LICENSE": "not at the root\n"}),
+            "feat": ('license = "Zlib"\nauthors = ["Fe <fe@example.com>"]\n', {"LICENSES/Zlib.txt": "zlib template\n"}),
+            # Others' licenses don't stand in for its own.
+            "vendors": ('license = "MIT"\n', {"LICENSE-THIRD-PARTY/vendor/Apache-2.0": "vendored apache\n"}),
+            # Its own terms in a nested, lowercase directory, under an id SPDX has no text for.
+            "custom": ('license = "LicenseRef-custom"\n', {"licenses/custom.txt": "custom terms\n"}),
+            "winonly": ('license-file = "legal/LICENSE"\n', {"legal/LICENSE": "winonly terms\n", "LICENSE": "winonly root\n"}),
+            # A notice is no license text, so the standard text joins it.
+            "noticed": ('license = "MIT"\n', {"NOTICE.md": "noticed notice\n"}),
+            "derive": ('license = "MIT"\n[lib]\nproc-macro = true\n[dependencies]\nmacro-only = { path = "../macro-only" }\n', {"LICENSE": "derive\n"}),
+            "macro-only": ('license = "MIT"\n', {"LICENSE": "macro-only\n"}),
+            "builder": ('license = "MIT"\n', {"LICENSE": "builder\n"}),
+            "devonly": ('license = "MIT"\n', {"LICENSE": "devonly\n"}),
+            # Cargo's old `/` separator, with no license file.
+            "bare": ('license = "MIT/Apache-2.0 WITH LLVM-exception"\nauthors = ["Ann <ann@example.com>"]\nrepository = "https://example.com/bare"\n', {"README.md": "no license here\n"}),
+        }
+        for name, (fields, files) in crates.items():
+            root = Path(tmp, name)
+            (root / "src").mkdir(parents=True)
+            workspace = "[workspace]\n" if name == "demo" else ""
+            (root / "Cargo.toml").write_text(f'[package]\nname = "{name}"\nversion = "1.2.3"\nedition = "2021"\n{fields}{workspace}')
+            if name != "demo":
+                (root / "src/lib.rs").write_text("")
+            for path, text in files.items():
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(text)
+        subprocess.run(["cargo", "generate-lockfile", "--offline", "--quiet", "--manifest-path", str(Path(tmp, "demo/Cargo.toml"))], check=True)
+        return str(Path(tmp, "demo/Cargo.toml"))
+
+    def zig_lib(self, tmp, exception=("csu/init.c", "sysdeps/arm/start.S")):
+        """A zig lib directory holding musl's COPYRIGHT and glibc startup sources, each granting glibc's linking exception unless listed."""
+        lib = Path(tmp, "zig")
+        (lib / "libc/musl").mkdir(parents=True)
+        (lib / "libc/musl/COPYRIGHT").write_text("musl as a whole is licensed under the following standard MIT license\n")
+        for source in ("sysdeps/x86_64/start-2.33.S", "sysdeps/aarch64/start-2.33.S", "sysdeps/arm/start.S", "sysdeps/pthread/pthread_atfork.c", "csu/init.c", "stdlib/atexit.c"):
+            path = lib / "libc/glibc" / source
+            path.parent.mkdir(parents=True, exist_ok=True)
+            grant = "" if source in exception else "\n   In addition to the permissions in the GNU Lesser General Public\n   License, the Free Software Foundation gives you unlimited\n   permission to link the compiled version of this file with other\n   programs, and to distribute those programs without any restriction\n   coming from the use of this file."
+            path.write_text(f"/* {source}\n   Copyright (C) 1995-2020 Free Software Foundation, Inc.{grant} */\n\nint code;\n")
+        return lib
+
+    def notices(self, manifest, target, lib):
+        texts = {"MIT": "MIT standard", "Apache-2.0": "Apache standard", "LLVM-exception": "LLVM standard", "LGPL-2.1-or-later": "LGPL standard"}
+        env = {key: value for key, value in os.environ.items() if key not in p.RUNNER_ENV}
+        with patch.object(p, "zig", return_value=(lib, "0.17.1")), patch.object(p, "spdx", side_effect=texts.__getitem__):
+            return p.notices({"name": "demo", "version": "1.2.3"}, target, manifest, env)
+
+    def test_notices_cover_what_links_into_each_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest, lib = self.workspace(tmp), self.zig_lib(tmp)
+            linux = self.notices(manifest, "x86_64-unknown-linux-gnu", lib)
+            windows = self.notices(manifest, "x86_64-pc-windows-msvc", lib)
+        packages = lambda text: re.findall(r"^=+\n(\S+) ", text, re.M)
+        # Every feature, the target's own dependencies, and never a build dependency, proc-macro, or what only a proc-macro uses.
+        self.assertEqual(packages(linux), ["bare", "custom", "demo", "feat", "noticed", "plain", "vendors", "Rust", "GNU"])
+        self.assertEqual(packages(windows), ["bare", "custom", "demo", "feat", "noticed", "plain", "vendors", "winonly", "Rust"])
+        self.assertIn("demo 1.2.3\nLicense: MIT OR Apache-2.0\n\n-------- LICENSE-MIT\n\ndemo MIT\n\n-------- NOTICE\n\ndemo notice\n", linux)
+        # A REUSE template counts as license text, and the authors still name its holders.
+        self.assertIn("feat 1.2.3\nLicense: Zlib\nAuthors: Fe <fe@example.com>\n\n-------- LICENSES/Zlib.txt\n\nzlib template\n", linux)
+        self.assertIn("custom 1.2.3\nLicense: LicenseRef-custom\n\n-------- licenses/custom.txt\n\ncustom terms\n\n=", linux)
+        self.assertIn("vendors ships no license text, so each of its licenses' standard texts follows.\n\n-------- LICENSE-THIRD-PARTY/vendor/Apache-2.0\n\nvendored apache\n\n-------- MIT (standard text)\n", linux)
+        self.assertIn("plain 1.2.3\nLicense: MIT\n\n-------- LICENSE\n\nplain license\n\n-------- LICENSE-THIRD-PARTY/vendored/MIT\n\nvendored MIT\n", linux)
+        self.assertNotIn("not at the root", linux)
+        self.assertIn("winonly 1.2.3\n\n-------- LICENSE\n\nwinonly root\n\n-------- legal/LICENSE\n\nwinonly terms\n", windows)
+        self.assertIn("noticed ships no license text, so each of its licenses' standard texts follows.\n\n-------- NOTICE.md\n\nnoticed notice\n\n-------- MIT (standard text)\n\nMIT standard\n", linux)
+        # A package without license files names its authors and carries each license's standard text.
+        self.assertIn(
+            "bare 1.2.3\nLicense: MIT/Apache-2.0 WITH LLVM-exception\nRepository: https://example.com/bare\nAuthors: Ann <ann@example.com>\n"
+            "bare ships no license text, so each of its licenses' standard texts follows.\n\n-------- MIT (standard text)\n\nMIT standard\n\n"
+            "-------- Apache-2.0 (standard text)\n\nApache standard\n\n-------- LLVM-exception (standard text)\n\nLLVM standard\n",
+            linux,
+        )
+        # The toolchain's own notices for the standard library, as text.
+        self.assertIn("\n\nCopyright notices for The Rust Standard Library\n", windows)
+        self.assertNotIn("<h1>", windows)
+        self.assertEqual(windows.count("Copyright notices for The Rust Standard Library"), 1)
+        # Only glibc startup code without the linking exception needs a notice.
+        # Another architecture's entry point never links.
+        self.assertIn("The binaries may link csu/init.c from the GNU C Library", linux)
+        self.assertEqual(linux.count("-------- "), 15)
+        self.assertIn("-------- LGPL-2.1-or-later (standard text)\n\nLGPL standard\n", linux)
+
+    def test_notices_for_libc(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # Musl links statically as a whole.
+            self.assertIn("musl libc\nLicense: MIT\n\nmusl as a whole", p.libc_notice("aarch64-unknown-linux-musl", self.zig_lib(tmp), "0.17.1"))
+            lib = self.zig_lib(tmp + "/all", exception=())
+            self.assertEqual(p.libc_notice("x86_64-unknown-linux-gnu", lib, "0.17.1"), "")
+            (lib / "libc/glibc/sysdeps/aarch64/start-2.33.S").write_text("/* LGPL only */\n")
+            self.assertIn("sysdeps/aarch64/start-2.33.S\n\n/* LGPL only */", p.libc_notice("aarch64-unknown-linux-gnu", lib, "0.17.1"))
+            # A zig whose glibc sources moved could link code nothing checked.
+            (lib / "libc/glibc/sysdeps/x86_64/start-2.33.S").unlink()
+            with self.assertRaisesRegex(ValueError, "no glibc entry point for x86_64"):
+                p.libc_notice("x86_64-unknown-linux-gnu", lib, "0.17.1")
+
+    def test_notices_refuse_an_unlicensed_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = self.workspace(tmp, demo_license="")
+            with self.assertRaisesRegex(ValueError, "demo 1.2.3 declares neither license nor license-file"):
+                self.notices(manifest, "x86_64-pc-windows-msvc", self.zig_lib(tmp))
+            Path(tmp, "demo/Cargo.toml").write_text(Path(tmp, "demo/Cargo.toml").read_text().replace("[features]", 'license-file = "GONE"\n[features]'))
+            with self.assertRaisesRegex(ValueError, "license-file GONE is missing"):
+                self.notices(manifest, "x86_64-pc-windows-msvc", self.zig_lib(tmp + "/z"))
+
+    def test_a_crate_exporting_a_proc_macro_is_still_listed(self):
+        package = lambda name, kind: {"id": name, "name": name, "version": "1.2.3", "targets": [{"kind": [kind]}, {"kind": ["bin"]}]}
+        metadata = {
+            "packages": [package("demo", "proc-macro"), package("dep", "lib"), package("derive", "proc-macro")],
+            "workspace_members": ["demo"],
+            "resolve": {"nodes": [{"id": "demo", "deps": [{"pkg": pkg, "dep_kinds": [{"kind": None}]} for pkg in ("dep", "derive")]}, {"id": "dep", "deps": []}, {"id": "derive", "deps": []}]},
+        }
+        self.assertEqual([package["name"] for package in p.linked(metadata, {"name": "demo", "version": "1.2.3"})], ["demo", "dep"])
+
+    def test_html_text_skips_what_no_reader_sees(self):
+        parser = p.HtmlText()
+        parser.feed("<html><head><title>T</title><style>b { x: y }</style></head><body><h1>Notices</h1>\n\n\n\n<pre>a &amp; b\n  indented</pre><script>x()</script></body></html>")
+        self.assertEqual(parser.text(), "Notices\n\na & b\n  indented")
+
+    def test_license_ids(self):
+        self.assertEqual(p.license_ids("(MIT OR Apache-2.0) AND Unicode-3.0"), ["MIT", "Apache-2.0", "Unicode-3.0"])
+        self.assertEqual(p.license_ids("Apache-2.0 / MIT"), ["Apache-2.0", "MIT"])
+        self.assertEqual(p.license_ids("GPL-2.0+ OR MIT OR MIT"), ["GPL-2.0+", "MIT"])
+        with self.assertRaisesRegex(ValueError, "not an SPDX license identifier"):
+            p.spdx("../MIT")
+
+    def test_zig_env(self):
+        env = '.{\n    .zig_exe = "/z/zig",\n    .lib_dir = "/z/lib\\\\x",\n    .std_dir = "/z/lib/std",\n    .version = "0.17.1",\n}\n'
+        with patch.object(p, "run", return_value=env) as run:
+            self.assertEqual(p.zig({}), (Path("/z/lib\\x"), "0.17.1"))
+        self.assertEqual(run.call_args.args, ("python3", "-m", "ziglang", "env"))
+        with patch.object(p, "run", return_value="{}"), self.assertRaisesRegex(ValueError, "lib_dir"):
+            p.zig({})
 
     def test_template_name(self):
         with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/demo", "CALLER_WORKFLOW": "example/demo/.github/workflows/binaries.yml@main"}), patch.object(p, "run", side_effect=["2026-01-01T00:00:00+00:00", "Cargo.toml"]), patch.object(Path, "read_text", return_value='[package]\nname="{{project-name}}"'), patch.object(p, "request") as request:
@@ -188,8 +327,9 @@ class Pipeline(unittest.TestCase):
                     release.mkdir(parents=True, exist_ok=True)
                     for binary in ("demo", "tool"):
                         (release / (binary + exe)).write_bytes(elf() + binary.encode())
-                    with patch.object(p, "run", return_value=json.dumps(metadata)), patch.object(p, "cargo", return_value=(0, [], "")) as cargo:
+                    with patch.object(p, "run", return_value=json.dumps(metadata)), patch.object(p, "cargo", return_value=(0, [], "")) as cargo, patch.object(p, "notices", return_value="notices for " + target) as notices:
                         self.assertFalse(p.build(ITEM, target))
+                    self.assertEqual(notices.call_args.args[:2], (ITEM, target))
                     # glibc's floor is a zigbuild target suffix; musl links its own libc statically.
                     args = cargo.call_args.args[0]
                     self.assertEqual(args[-1], target + (".2.28" if target.endswith("-gnu") else ""))
@@ -198,8 +338,9 @@ class Pipeline(unittest.TestCase):
                     self.assertLessEqual({"--keep-going", "--color=never", "--message-format=json-diagnostic-rendered-ansi"}, set(args))
                     root = f"demo-{target}-v1.2.3"
                     with tarfile.open(Path("archives", root + ".tgz")) as archive:
-                        self.assertEqual(sorted(archive.getnames()), [f"{root}/demo{exe}", f"{root}/tool{exe}"])
+                        self.assertEqual(sorted(archive.getnames()), sorted([f"{root}/demo{exe}", f"{root}/tool{exe}", f"{root}/THIRD-PARTY-NOTICES.txt"]))
                         self.assertEqual(archive.extractfile(f"{root}/tool{exe}").read(), elf() + b"tool")
+                        self.assertEqual(archive.extractfile(f"{root}/THIRD-PARTY-NOTICES.txt").read(), b"notices for " + target.encode())
                 # A crate missing any archive is not attested.
                 p.built({**ITEM, "targets": ["x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"]}, {})
                 with self.assertRaisesRegex(ValueError, "missing archive"):

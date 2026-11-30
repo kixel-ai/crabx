@@ -3,5 +3,14 @@ name = "crabx-pipeline-fixture"
 version = "0.0.0"
 edition = "2021"
 publish = false
+# No license file of its own, so its notices carry the license's standard text.
+license = "GPL-3.0-only"
 
 [workspace]
+
+# Unused, but listed in the notices: one on every target, and one on Windows only.
+[dependencies]
+itoa = "1.0.19"
+
+[target."cfg(windows)".dependencies]
+windows-link = "0.100.0"
