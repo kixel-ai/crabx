@@ -18,3 +18,32 @@ jobs:
     uses: ./.github/workflows/crabx.yml
   dry-run:
     uses: ./.github/workflows/crabx-dry-run.yml
+  # Every archive's binaries embed the dependency list cargo-auditable resolved for its target,
+  # read back by a separate reader rather than the tool that wrote it.
+  audit:
+    needs: fixture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: crabx-crabx-pipeline-fixture@*
+          path: archives
+          merge-multiple: true
+      - name: Read each binary's dependency list
+        run: |
+          cargo install --locked --root "$RUNNER_TEMP/audit" rust-audit-info@0.5.4
+          for target in {x86_64,aarch64}-unknown-linux-{gnu,musl} {x86_64,aarch64}-apple-darwin {x86_64,aarch64}-pc-windows-msvc; do
+            root="crabx-pipeline-fixture-$target-v0.0.0"
+            tar -xzf "archives/$root.tgz"
+            exe=$([[ $target == *windows* ]] && echo .exe || true)
+            windows=$([[ $target == *windows* ]] && echo true || echo false)
+            for binary in crabx-pipeline-fixture second; do
+              # The crate as root, itoa everywhere, and windows-link only where Cargo resolved it.
+              "$RUNNER_TEMP/audit/bin/rust-audit-info" "$root/$binary$exe" | jq -e --argjson windows "$windows" '
+                [.packages[] | select(.root) | .name] == ["crabx-pipeline-fixture"]
+                and any(.packages[]; .name == "itoa")
+                and any(.packages[]; .name == "windows-link") == $windows' > /dev/null \
+                || { echo "::error::$target's $binary lacks its expected dependency list"; exit 1; }
+            done
+          done
