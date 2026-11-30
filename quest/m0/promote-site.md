@@ -33,8 +33,10 @@ deployed page is its first real run.
 
 ## Waiting
 
-- Maintainer (action): open https://crabx.kixel.me on desktop and phone, run its install
-  line and confirm it installs the new release containing the m0 fixes (`crabx --version`),
+- Maintainer (action): check that the `Release` workflow on `main` succeeded for the m0 fixes'
+  version (0.3.0, through `npm-check`), open https://crabx.kixel.me on desktop and phone, run its
+  install line and `npx @kixel/crabx@latest install`, and confirm both install that release
+  (`crabx --version`),
   enter `owner/repo` of a public Rust repository in the form under "For maintainers"
   and confirm GitHub's editor opens with `binaries.yml` ready to commit, write the site's
   text for the form, and post about crabx where they choose. An agent can smoke-test the
