@@ -40,7 +40,3 @@ deployed page is its first real run.
   text for the form, and post about crabx where they choose. An agent can smoke-test the
   site but can't speak for the maintainer in public or write their copy, so no automation
   covers the post. Done when the maintainer says they posted.
-
-## Required
-
-- [release](/quest/m0/release.md) - the public installers must deliver the release with the m0 fixes before announcing
