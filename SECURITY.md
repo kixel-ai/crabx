@@ -78,16 +78,17 @@ provenance names the `crabx` crate and the version you expect, as `release.py` d
 CLI and `jq`:
 
 ```sh
-gh release download crabx-v0.2.1 -R kixel-ai/crabx -p 'crabx-x86_64-unknown-linux-gnu-v0.2.1.tgz'
+gh release download crabx-v0.2.1 -R kixel-ai/crabx -p 'crabx-x86_64-unknown-linux-gnu-v0.2.1.tgz' &&
 gh attestation verify crabx-x86_64-unknown-linux-gnu-v0.2.1.tgz --repo kixel-ai/crabx \
   --signer-workflow kixel-ai/crabx/.github/workflows/crabx.yml --source-ref refs/heads/main \
-  --deny-self-hosted-runners --format json > attestation.json
+  --deny-self-hosted-runners --format json > attestation.json &&
 jq -e '.[].verificationResult.statement.predicate.buildDefinition.externalParameters
-  | select(.crate == "crabx" and .version == "0.2.1")' attestation.json
+  | select(.crate == "crabx" and .version == "0.2.1")' attestation.json &&
+echo verified
 ```
 
-Each command must succeed: `gh attestation verify` fails on any verification or API error, and
-`jq -e` fails when no attestation names that crate and version.
+It prints `verified` only if every step succeeds: `gh attestation verify` fails on any verification
+or API error, and `jq -e` fails when no attestation names that crate and version.
 
 The npm packages carry npm provenance from Trusted Publishing; `npm audit signatures` checks the
 registry signatures and provenance of `@kixel/crabx` packages in a project that installed them.
