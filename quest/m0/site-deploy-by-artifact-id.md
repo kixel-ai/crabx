@@ -36,7 +36,9 @@ Implementation notes:
     `deployment_lost`), failing the job with the status on failure or after a bounded deadline
     (`deploy-pages` caps it at 10 minutes), and cancelling the deployment
     (`POST .../pages/deployments/{id}/cancel`) on timeout. Every other status, including
-    `deployment_attempt_error` (Pages retries it itself), keeps polling;
+    `deployment_attempt_error` (Pages retries it itself), keeps polling at a paced interval
+    as `deploy-pages` does; the Goal's "no retries or sleeps" bars waiting out the artifact
+    race, not pacing this poll;
   - outputs the create response's `page_url` as `page_url`, which the job's environment `url`
     already reads from the `deploy` step.
 - Keep the job's permissions, `concurrency`, and `persist-credentials: false` unchanged, and
