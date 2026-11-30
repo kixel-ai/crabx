@@ -26,7 +26,3 @@ Implementation notes:
 - **`CRABX_MINIMUM_RELEASE_AGE` warning during `crabx install`** (`src/launcher.rs`):
   - When `crabx install` succeeds on an unpinned crate while `CRABX_MINIMUM_RELEASE_AGE` (not the `--minimum-release-age` CLI flag) overrode the default 24h delay and the resolved release is younger than 24h, print a clear stderr note explaining that the launcher does not persist env vars and suggesting pinning `CRATE@VERSION` or passing `--minimum-release-age`.
 - Update `README.md`, `src/cli.rs` `after_help`, `tests/launcher.rs`, and `tests/init.rs`.
-
-## Required
-
-- [binary-named-launchers](/quest/m0/binary-named-launchers.md) - `list`, `uninstall`, and multi-crate install build on binary-named launchers

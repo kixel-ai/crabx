@@ -34,12 +34,12 @@ def index(*entries, reverse=False):
     return "\n".join(json.dumps(e, separators=(",", ":")) for e in entries).encode()
 
 
-def archive(path, members):
+def archive(path, members, *, mode=0o755):
     with tarfile.open(path, "w:gz") as tar:
         for name, data in members.items():
             info = tarfile.TarInfo(name)
             info.size = len(data)
-            info.mode = 0o755
+            info.mode = mode
             tar.addfile(info, io.BytesIO(data))
 
 
@@ -435,9 +435,9 @@ class Install(unittest.TestCase):
         self.tmp = self.temp / "tmp"
         self.tmp.mkdir()
         (self.served / "index").write_bytes(index(("0.9.0", False), ("0.10.0", False), ("0.11.0", True), ("1.0.0-rc.1", False)))
-        for version in ("0.10.0", "0.9.0"):
-            name = f"crabx-x86_64-unknown-linux-gnu-v{version}"
-            archive(self.served / f"{name}.tgz", {f"{name}/crabx": f"#!/bin/sh\necho crabx {version}\n".encode()})
+        self.installs = self.temp / "installs.log"
+        self.serve_current_crabx("0.10.0")
+        self.serve_crabx("0.1.0", '[ "$#" -eq 0 ] || exit 1\necho crabx 0.1.0\n')
         self.fake("uname", 'case $1 in -s) echo Linux ;; -m) echo x86_64 ;; esac')
         self.fake("getconf", "echo glibc 2.28")
         self.fake("curl", f"""
@@ -453,6 +453,30 @@ https://github.com/kixel-ai/crabx/releases/download/crabx-v*/*) cp "{self.served
 *) exit 22 ;;
 esac""")
 
+    def serve_crabx(self, version, script, *, mode=0o755):
+        name = f"crabx-x86_64-unknown-linux-gnu-v{version}"
+        archive(self.served / f"{name}.tgz", {f"{name}/crabx": f"#!/bin/sh\n{script}".encode()}, mode=mode)
+
+    def serve_current_crabx(self, version, *, mode=0o755):
+        self.serve_crabx(version, f"""
+set -eu
+if [ "${{1:-}}" != install ]; then
+    echo crabx {version}
+    exit
+fi
+echo "$*" >> "{self.installs}"
+dir=${{CRABX_INSTALL_DIR:-$HOME/.local/bin}}
+if [ "$#" -eq 1 ]; then
+    root=${{BOOTSTRAP_ROOT:-$TMPDIR}}
+    case $0 in "$root"/*/crabx) ;; *) exit 2 ;; esac
+    mkdir -p "$dir"
+    cp "$0" "$dir/crabx"
+else
+    [ "$0" = "$dir/crabx" ]
+    [ "$2" != bad ]
+fi
+""", mode=mode)
+
     def fake(self, name, body):
         (self.bin / name).write_text("#!/bin/sh\n" + body + "\n")
         (self.bin / name).chmod(0o755)
@@ -467,12 +491,11 @@ esac""")
         self.assertEqual(result.returncode, 0, result.stderr)
         installed = self.temp / "home/.local/bin/crabx"
         self.assertEqual(subprocess.run([installed], capture_output=True, text=True).stdout, "crabx 0.10.0\n")
-        self.assertIn("add", result.stderr)
+        self.assertEqual(self.installs.read_text().splitlines(), ["install"])
 
     def test_a_hyphen_in_build_metadata_is_stable(self):
         (self.served / "index").write_bytes(index(("0.10.0", False), ("0.10.1+build-5", False), ("0.11.0-rc.1", False)))
-        name = "crabx-x86_64-unknown-linux-gnu-v0.10.1+build-5"
-        archive(self.served / f"{name}.tgz", {f"{name}/crabx": b"#!/bin/sh\necho crabx 0.10.1+build-5\n"})
+        self.serve_current_crabx("0.10.1+build-5")
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(subprocess.run([self.temp / "home/.local/bin/crabx"], capture_output=True, text=True).stdout, "crabx 0.10.1+build-5\n")
@@ -502,28 +525,34 @@ esac""")
             with self.subTest(version=version):
                 self.assertIn("may not be released yet", self.install(CRABX_VERSION=version).stderr)
 
-    def crates(self, *args, **env):
-        """Install with a crabx that logs the arguments of its `install` runs and fails on `bad`."""
-        name = "crabx-x86_64-unknown-linux-gnu-v0.10.0"
-        script = f'[ "$1" = install ] || exit 0\necho "$*" >> {self.temp}/installs.log\n[ "$2" != bad ] || exit 1\n'
-        archive(self.served / f"{name}.tgz", {f"{name}/crabx": f"#!/bin/sh\n{script}".encode()})
-        result = self.install(*args, **env)
-        log = self.temp / "installs.log"
-        return result, log.read_text().splitlines() if log.exists() else []
-
     def test_crates_install_one_at_a_time_after_crabx(self):
-        result, runs = self.crates("a", "b@1.2.3", CRABX_INSTALL="c  d\te", CRABX_INSTALL_DIR=str(self.temp / "dir"))
+        result = self.install("a", "b@1.2.3", CRABX_INSTALL="c  d\te", CRABX_INSTALL_DIR=str(self.temp / "dir"))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(runs, ["install a", "install b@1.2.3", "install c", "install d", "install e"])
-        # With none named, install.sh runs no `crabx install`, as before.
-        (self.temp / "installs.log").unlink()
-        self.assertEqual(self.crates()[1], [])
+        self.assertEqual(self.installs.read_text().splitlines(), ["install", "install a", "install b@1.2.3", "install c", "install d", "install e"])
+
+    def test_failed_self_install_stops_before_installing_crates(self):
+        self.serve_crabx("0.10.0", 'if [ "$#" -eq 1 ] && [ "$1" = install ]; then exit 2; fi\n')
+        result = self.install("a")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("crabx install failed", result.stderr)
+        self.assertEqual(list((self.temp / "home/.local/bin").glob("*")), [])
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def test_failed_version_probe_stops_before_self_install(self):
+        self.serve_crabx("0.10.0", f'[ "$1" = --version ] || touch "{self.installs}"\necho probe-failed >&2\nexit 2\n')
+        result = self.install()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("probe-failed", result.stderr)
+        self.assertIn("crabx --version failed (exit 2)", result.stderr)
+        self.assertFalse(self.installs.exists())
+        self.assertFalse((self.temp / "home/.local/bin").exists())
+        self.assertEqual(list(self.tmp.iterdir()), [])
 
     def test_the_first_failing_crate_is_named_and_stops_the_rest(self):
-        result, runs = self.crates("a", "bad", "c", CRABX_INSTALL_DIR=str(self.temp / "dir"))
+        result = self.install("a", "bad", "c", CRABX_INSTALL_DIR=str(self.temp / "dir"))
         self.assertEqual(result.returncode, 1)
         self.assertIn("crabx install bad failed", result.stderr)
-        self.assertEqual(runs, ["install a", "install bad"])
+        self.assertEqual(self.installs.read_text().splitlines(), ["install", "install a", "install bad"])
         self.assertTrue((self.temp / "dir/crabx").exists())
 
     def test_a_crate_is_never_an_option_or_a_command(self):
@@ -539,9 +568,9 @@ esac""")
         self.assertIn("invalid crate '*'", result.stderr)
 
     def test_a_crabx_without_install_cannot_install_crates(self):
-        result, runs = self.crates("a", CRABX_VERSION="0.1.9")
+        result = self.install("a", CRABX_VERSION="0.1.0")
         self.assertIn("cannot install crates", result.stderr)
-        self.assertEqual(runs, [])
+        self.assertFalse((self.temp / "curl.log").exists())
 
     def test_an_interruption_removes_every_staging_file_and_keeps_the_installed_binary(self):
         dir = self.temp / "dir"
@@ -551,16 +580,53 @@ esac""")
             with self.subTest(signal=name):
                 # chmod runs once the binary is staged in the install directory.
                 self.fake("chmod", f'kill -{name} "$PPID"')
-                result = self.install(CRABX_VERSION="0.10.0", CRABX_INSTALL_DIR=str(dir))
+                result = self.install(CRABX_VERSION="0.1.0", CRABX_INSTALL_DIR=str(dir))
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertEqual([p.name for p in dir.iterdir()], ["crabx"])
                 self.assertEqual((dir / "crabx").read_text(), "old")
                 self.assertEqual(list(self.tmp.iterdir()), [])
 
     def test_a_pinned_version_and_directory(self):
-        result = self.install(CRABX_VERSION="0.9.0", CRABX_INSTALL_DIR=str(self.temp / "dir"))
+        version = "0.2.0"
+        self.serve_current_crabx(version)
+        dir = self.temp / "dir with spaces"
+        result = self.install(CRABX_VERSION=version, CRABX_INSTALL_DIR=str(dir))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(subprocess.run([self.temp / "dir/crabx"], capture_output=True, text=True).stdout, "crabx 0.9.0\n")
+        self.assertEqual([path.name for path in dir.iterdir()], ["crabx"])
+        self.assertEqual(subprocess.run([dir / "crabx"], capture_output=True, text=True).stdout, f"crabx {version}\n")
+        self.assertEqual(self.installs.read_text().splitlines(), ["install"])
+
+    def test_bootstrap_moves_to_the_install_directory_when_it_cannot_run_in_tmp(self):
+        version = "0.2.0"
+        tmp = self.tmp
+        if mount := os.environ.get("CRABX_TEST_NOEXEC_DIR"):
+            # Verify the mount really denies execution even with the execute bit set.
+            scratch = tempfile.TemporaryDirectory(dir=mount)
+            self.addCleanup(scratch.cleanup)
+            tmp = Path(scratch.name)
+            probe = tmp / "probe"
+            probe.write_text("#!/bin/sh\nexit 0\n")
+            probe.chmod(0o755)
+            with self.assertRaises(PermissionError):
+                subprocess.run([probe], check=True)
+            probe.unlink()
+            self.serve_current_crabx(version)
+        else:
+            self.serve_current_crabx(version, mode=0o644)
+        dir = self.temp / "dest"
+        result = self.install(CRABX_VERSION=version, CRABX_INSTALL_DIR=str(dir), BOOTSTRAP_ROOT=str(dir), TMPDIR=str(tmp))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"-o {tmp}/", (self.temp / "curl.log").read_text())
+        self.assertEqual(self.installs.read_text().splitlines(), ["install"])
+        self.assertEqual([path.name for path in dir.iterdir()], ["crabx"])
+        self.assertEqual(list(tmp.iterdir()), [])
+
+    def test_pinned_0_1_0_self_installs_without_the_install_subcommand(self):
+        dir = self.temp / "dir"
+        result = self.install(CRABX_VERSION="0.1.0", CRABX_INSTALL_DIR=str(dir))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"add {dir} to PATH", result.stderr)
+        self.assertEqual(subprocess.run([dir / "crabx"], capture_output=True, text=True).stdout, "crabx 0.1.0\n")
 
     def test_unreleased_binaries_and_bad_versions_fail(self):
         result = self.install(CRABX_VERSION="0.11.0")

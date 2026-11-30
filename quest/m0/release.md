@@ -10,8 +10,3 @@ Added 2026-11-29 after `/quest-plan` review caught that merging the `m0` quests 
 
 - Bump `version` in `Cargo.toml` (and `Cargo.lock`) to `0.3.0`, run `just ci`, and land on `main`.
 - After merge, confirm the `Release` workflow on `main` succeeds through `crate`, `binaries`, `npm`, and `npm-check`, and that `curl --proto '=https' --tlsv1.2 -fsSL https://crabx.kixel.me/install.sh | sh` (into a temporary `CRABX_INSTALL_DIR`) installs `0.3.0`.
-
-## Required
-
-- [installer-self-install](/quest/m0/installer-self-install.md) - deployed installers match this release
-- [binary-named-launchers](/quest/m0/binary-named-launchers.md) - included in this release
