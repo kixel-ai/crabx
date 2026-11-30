@@ -40,6 +40,11 @@ impl Record {
 		!matches!(self.source.as_str(), "quickinstall" | BUILT | FALLBACK)
 	}
 
+	/// Whether this release was compiled for lack of a usable prebuilt one, which --no-build refuses.
+	pub fn fallback(&self) -> bool {
+		self.source == FALLBACK
+	}
+
 	pub fn binary(&self, requested: Option<&str>, krate: &str) -> Result<&str> {
 		let extension = std::env::consts::EXE_SUFFIX;
 		if let Some(requested) = requested {
