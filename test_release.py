@@ -538,6 +538,16 @@ fi
         self.assertEqual(list((self.temp / "home/.local/bin").glob("*")), [])
         self.assertEqual(list(self.tmp.iterdir()), [])
 
+    def test_failed_version_probe_stops_before_self_install(self):
+        self.serve_crabx("0.10.0", f'[ "$1" = --version ] || touch "{self.installs}"\necho probe-failed >&2\nexit 2\n')
+        result = self.install()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("probe-failed", result.stderr)
+        self.assertIn("crabx --version failed (exit 2)", result.stderr)
+        self.assertFalse(self.installs.exists())
+        self.assertFalse((self.temp / "home/.local/bin").exists())
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
     def test_the_first_failing_crate_is_named_and_stops_the_rest(self):
         result = self.install("a", "bad", "c", CRABX_INSTALL_DIR=str(self.temp / "dir"))
         self.assertEqual(result.returncode, 1)
@@ -588,13 +598,28 @@ fi
 
     def test_bootstrap_moves_to_the_install_directory_when_it_cannot_run_in_tmp(self):
         version = "0.2.0"
-        # Simulate a denied execute check without mounting a filesystem in the test.
-        self.serve_current_crabx(version, mode=0o644)
+        tmp = self.tmp
+        if mount := os.environ.get("CRABX_TEST_NOEXEC_DIR"):
+            # Verify the mount really denies execution even with the execute bit set.
+            scratch = tempfile.TemporaryDirectory(dir=mount)
+            self.addCleanup(scratch.cleanup)
+            tmp = Path(scratch.name)
+            probe = tmp / "probe"
+            probe.write_text("#!/bin/sh\nexit 0\n")
+            probe.chmod(0o755)
+            with self.assertRaises(PermissionError):
+                subprocess.run([probe], check=True)
+            probe.unlink()
+            self.serve_current_crabx(version)
+        else:
+            self.serve_current_crabx(version, mode=0o644)
         dir = self.temp / "dest"
-        result = self.install(CRABX_VERSION=version, CRABX_INSTALL_DIR=str(dir), BOOTSTRAP_ROOT=str(dir))
+        result = self.install(CRABX_VERSION=version, CRABX_INSTALL_DIR=str(dir), BOOTSTRAP_ROOT=str(dir), TMPDIR=str(tmp))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"-o {self.tmp}/", (self.temp / "curl.log").read_text())
+        self.assertIn(f"-o {tmp}/", (self.temp / "curl.log").read_text())
+        self.assertEqual(self.installs.read_text().splitlines(), ["install"])
         self.assertEqual([path.name for path in dir.iterdir()], ["crabx"])
+        self.assertEqual(list(tmp.iterdir()), [])
 
     def test_pinned_0_1_0_self_installs_without_the_install_subcommand(self):
         dir = self.temp / "dir"

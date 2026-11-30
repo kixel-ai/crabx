@@ -132,14 +132,23 @@ if "$old"; then
         *) echo "crabx install: add $dir to PATH to run crabx" >&2 ;;
     esac
 else
-    # Keep the archive in temporary storage even when that filesystem is mounted noexec.
-    if [ ! -x "$bootstrap" ]; then
-        mkdir -p "$dir"
-        staged=$(mktemp -d "$dir/.crabx.XXXXXX")
-        mv "$bootstrap" "$staged/crabx"
-        bootstrap=$staged/crabx
-        chmod 755 "$bootstrap"
-    fi
+    # Some shells report -x on noexec mounts. Use the shell's launch status instead.
+    probe_status=0
+    "$bootstrap" --version >/dev/null 2>"$temp/probe.err" || probe_status=$?
+    case $probe_status in
+        0) ;;
+        126)
+            mkdir -p "$dir"
+            staged=$(mktemp -d "$dir/.crabx.XXXXXX")
+            mv "$bootstrap" "$staged/crabx"
+            bootstrap=$staged/crabx
+            chmod 755 "$bootstrap"
+            ;;
+        *)
+            cat "$temp/probe.err" >&2
+            fail "crabx --version failed (exit $probe_status)"
+            ;;
+    esac
     "$bootstrap" install || fail "crabx install failed"
 fi
 # One crate at a time, as `crabx install` takes one, stopping at the first failure.
