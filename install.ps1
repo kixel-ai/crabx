@@ -132,7 +132,7 @@ param()
 			$env:Path = (@($env:Path, $dir) | Where-Object { $_ }) -join ';'
 		}
 
-		# One crate at a time, as `crabx install` takes one, stopping at the first failure.
+		# One crate at a time, as an older crabx that CRABX_VERSION can choose takes only one, stopping at the first failure.
 		foreach ($spec in $specs) {
 			Write-Host "crabx install: crabx install $spec"
 			& $crabx install $spec

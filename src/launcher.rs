@@ -5,7 +5,8 @@ use clap::{CommandFactory, FromArgMatches, Parser};
 use serde::{Deserialize, Serialize};
 use std::{
 	ffi::OsString,
-	fs, io,
+	fs,
+	io::{self, Write},
 	path::{Path, PathBuf},
 };
 
@@ -71,61 +72,106 @@ pub fn args(name: &str, args: impl Iterator<Item = OsString>) -> Result<cli::Arg
 	Ok(cli::Args::try_parse_from(argv)?)
 }
 
-/// Run `crabx install [OPTIONS] [CRATE[@VERSION]]`, given the arguments after `install`.
+/// Run `crabx install [OPTIONS] [CRATE[@VERSION]]...`, given the arguments after `install`.
 pub fn install(args: Vec<OsString>) -> Result<()> {
 	let dir = directory()?;
-	// `crabx install crabx` is bare `crabx install`: both put this crabx on PATH.
-	let bare = match args.as_slice() {
-		[] => true,
-		[krate] => krate.eq_ignore_ascii_case("crabx"),
-		_ => false,
-	};
-	let Some(last) = args.last().filter(|_| !bare) else {
-		let _lock = Launcher::lock()?;
-		install_self(&dir)?;
-		return on_path(&dir);
-	};
+	if args.is_empty() {
+		return install_only_self(&dir);
+	}
 	let command = cli::Args::command()
-		.override_usage("crabx install [OPTIONS] [CRATE[@VERSION]]")
-		.about("Put crabx on PATH, and with a crate, a launcher that runs it through crabx.")
-		.mut_arg("command", |arg| arg.help("A crates.io crate, optionally pinned."));
+		.override_usage("crabx install [OPTIONS] [CRATE[@VERSION]]...")
+		.about("Put crabx on PATH, and with crates, a launcher for each that runs it through crabx.")
+		.mut_arg("command", |arg| {
+			arg.help("crates.io crates, each optionally pinned, installed in order until one fails.")
+		});
 	let parsed = cli::Args::from_arg_matches(
 		&command.get_matches_from(std::iter::once(OsString::from("crabx install")).chain(args.iter().cloned())),
 	)?;
+	let args = args
+		.into_iter()
+		.map(|arg| {
+			arg.into_string()
+				.ok()
+				.context("crabx install's arguments must be UTF-8")
+		})
+		.collect::<Result<Vec<_>>>()?;
+	// The crates are the arguments' tail; every launcher records the options before them.
+	let (options, crates) = args.split_at(args.len() - parsed.command.len());
 	ensure!(
-		parsed.command.len() == 1,
-		"crabx install takes options and then one crate; the launcher passes the arguments it is started with to the crate"
+		parsed.bin.is_none() || crates.len() == 1,
+		"--bin names one crate's binary; install a crate with --bin on its own"
 	);
-	let arg = |arg: &OsString| {
-		arg.to_str()
-			.map(str::to_owned)
-			.context("crabx install's arguments must be UTF-8")
-	};
-	let krate = arg(last)?;
-	let spec = cli::Spec::parse(&krate)?;
-	ensure!(
-		!spec.name.eq_ignore_ascii_case("crabx"),
-		"`crabx install crabx` takes no version or options: it puts this crabx on PATH, so install another version with `npx @kixel/crabx@VERSION install crabx`, or run one with `crabx crabx@VERSION`"
-	);
+	// Every crate is checked before any installs, so a typo or a misplaced option installs nothing.
+	let mut specs = Vec::new();
+	for krate in crates {
+		ensure!(
+			!krate.starts_with('-'),
+			"crabx install takes its options before the crates, so {krate:?} can't follow one; the launcher passes the arguments it is started with to the crate"
+		);
+		let spec = cli::Spec::parse(krate)?;
+		// crabx as a crate is the crabx that runs, which every install puts on PATH.
+		if spec.name.eq_ignore_ascii_case("crabx") {
+			ensure!(
+				spec.version.is_none() && options.is_empty(),
+				"`crabx install crabx` takes no version or options: it puts this crabx on PATH, so install another version with `npx @kixel/crabx@VERSION install crabx`, or run one with `crabx crabx@VERSION`"
+			);
+		} else {
+			specs.push((krate, spec));
+		}
+	}
+	if specs.is_empty() {
+		return install_only_self(&dir);
+	}
+	for (index, (krate, spec)) in specs.iter().enumerate() {
+		install_crate(&dir, &parsed, options, krate, spec)?;
+		// Once the first launcher exists, so an interrupted or failed later crate still leaves it usable.
+		if index == 0 {
+			on_path(&dir)?;
+		}
+	}
+	Ok(())
+}
+
+/// Put this crabx in `dir`, as bare `crabx install` does.
+fn install_only_self(dir: &Path) -> Result<()> {
+	let _lock = Launcher::lock()?;
+	install_self(dir)?;
+	on_path(dir)
+}
+
+/// Put a launcher in `dir` that runs `krate`, parsed as `spec`, with crabx's `options`.
+fn install_crate(dir: &Path, parsed: &cli::Args, options: &[String], krate: &str, spec: &cli::Spec) -> Result<()> {
 	// With --bin the launcher's name is known now, so a conflict fails before a long --build. Checked
 	// under the lock, so a concurrent relink can't pair a new link with its old digest; released
 	// before resolving.
 	if let Some(bin) = &parsed.bin {
 		let name = launcher_name(bin)?;
 		let path = dir.join(format!("{name}{EXE}"));
-		Launcher::lock().and_then(|_lock| check(&dir, &name, &path, &spec.name, bin))?;
+		Launcher::lock().and_then(|_lock| check(dir, &name, &path, &spec.name, bin))?;
 	}
 	// A typo, a crate with no usable release, or an ambiguous binary fails now, not on the first run.
 	let age = parsed.minimum_release_age()?;
 	parsed.no_build()?;
-	let cache = cache::Cache::new(&spec, parsed.mode())?;
+	let cache = cache::Cache::new(spec, parsed.mode())?;
+	// Whether CRABX_MINIMUM_RELEASE_AGE, which the launcher won't keep, allowed a release younger than
+	// the default, as the index that chose it records.
+	let mut young = false;
 	let record = match &spec.version {
-		Some(version) => network::runtime()?.block_on(install::resolve(&cache, &spec.name, version, &parsed))?,
+		Some(version) => network::runtime()?.block_on(install::resolve(&cache, &spec.name, version, parsed))?,
 		None => {
-			let run = network::unpinned(&cache, &spec.name, &parsed, age, std::time::SystemTime::now())?;
+			let now = std::time::SystemTime::now();
+			let run = network::unpinned(&cache, &spec.name, parsed, age, now)?;
+			// Read before the refresh starts, which can rewrite the index.
+			if let Ok(record) = &run.record
+				&& parsed.minimum_release_age.is_none()
+				&& age != index::MinimumAge::DEFAULT
+				&& let Some(index) = index::Index::load(&cache)?
+			{
+				young = index.younger(&record.version, index::MinimumAge::DEFAULT, now);
+			}
 			// As an unpinned run does, so a stale cached index recovers instead of failing every install.
 			if run.refresh
-				&& let Err(error) = network::spawn_refresh(&spec, &parsed, age)
+				&& let Err(error) = network::spawn_refresh(spec, parsed, age)
 			{
 				eprintln!("crabx: could not start background update: {error:#}");
 			}
@@ -140,35 +186,131 @@ pub fn install(args: Vec<OsString>) -> Result<()> {
 	let name = launcher_name(bin)?;
 	let path = dir.join(format!("{name}{EXE}"));
 	cache.ratchet.admit(&record, parsed.require_attestation)?;
-	// One install at a time, so each record names the file its launcher holds. Taken only after
-	// resolving, so a build script that runs `crabx install` can't wait on its own parent.
-	let _lock = Launcher::lock()?;
-	check(&dir, &name, &path, &spec.name, bin)?;
-	install_self(&dir)?;
-	// Read after install_self, whose relink changes a Windows launcher's digest.
-	let sha256 = Launcher::load(&name)?
-		.filter(|recorded| same_file(&recorded.path, &path))
-		.map(|recorded| recorded.sha256)
-		.unwrap_or_default();
-	let mut args = args.iter().map(arg).collect::<Result<Vec<_>>>()?;
-	if parsed.bin.is_none() {
-		// Pinned to the binary resolved now, so a later release adding or renaming a binary can't
-		// change what this launcher runs. First, as options precede the crate.
-		// One token, so a name that starts with hyphens stays the option's value.
-		args.insert(0, format!("--bin={bin}"));
+	{
+		// One install at a time, so each record names the file its launcher holds. Taken only after
+		// resolving, so a build script that runs `crabx install` can't wait on its own parent.
+		let _lock = Launcher::lock()?;
+		check(dir, &name, &path, &spec.name, bin)?;
+		install_self(dir)?;
+		// Read after install_self, whose relink changes a Windows launcher's digest.
+		let sha256 = Launcher::load(&name)?
+			.filter(|recorded| same_file(&recorded.path, &path))
+			.map(|recorded| recorded.sha256)
+			.unwrap_or_default();
+		let mut args = options.to_vec();
+		if parsed.bin.is_none() {
+			// Pinned to the binary resolved now, so a later release adding or renaming a binary can't
+			// change what this launcher runs. First, as options precede the crate.
+			// One token, so a name that starts with hyphens stays the option's value.
+			args.insert(0, format!("--bin={bin}"));
+		}
+		args.push(krate.to_owned());
+		let mut launcher = Launcher {
+			// Resolved, so a later install finds it through any alias, even once this one is gone.
+			path: fs::canonicalize(dir)?.join(path.file_name().context("a launcher has no name")?),
+			args,
+			sha256,
+		};
+		link(dir, &name, &mut launcher)?;
+		eprintln!(
+			"crabx install: installed {}, which runs {bin} from {krate} through crabx",
+			launcher.path.display()
+		);
 	}
-	let mut launcher = Launcher {
-		// Resolved, so a later install finds it through any alias, even once this one is gone.
-		path: fs::canonicalize(&dir)?.join(path.file_name().context("a launcher has no name")?),
-		args,
-		sha256,
-	};
-	link(&dir, &name, &mut launcher)?;
-	eprintln!(
-		"crabx install: installed {}, which runs {bin} from {krate} through crabx",
-		launcher.path.display()
-	);
-	on_path(&dir)
+	if young {
+		let (name, version, default) = (&spec.name, &record.version, index::MinimumAge::DEFAULT);
+		// In words, not a command to paste, since no one quoting suits every shell.
+		eprintln!(
+			"crabx install: CRABX_MINIMUM_RELEASE_AGE={age} chose {name}@{version}, which is younger than the default \
+			 {default}; the launcher keeps no environment variables, so a run without it skips releases that young. To \
+			 keep it, repeat this install with {name}@{version} as the crate, or add --minimum-release-age {age}."
+		);
+	}
+	Ok(())
+}
+
+/// Print every launcher `crabx install` recorded, by name, with its file and the crabx arguments it
+/// runs, noting one whose file is gone or holds something else.
+pub fn list() -> Result<()> {
+	// Held so a concurrent install or uninstall can't change a record mid-read.
+	let _lock = Launcher::lock()?;
+	let mut launchers = Launcher::all()?;
+	launchers.sort_by(|(a, _), (b, _)| a.cmp(b));
+	let mut out = io::stdout().lock();
+	for (name, launcher) in launchers {
+		let status = match launcher.found()? {
+			Found::Launcher => "",
+			Found::Missing => "  (missing; uninstall it to forget it)",
+			Found::Other => "  (replaced by another file; uninstall it to forget it)",
+		};
+		writeln!(
+			out,
+			"{name}  {}  crabx {}{status}",
+			launcher.path.display(),
+			launcher.args.iter().map(|arg| quote(arg)).collect::<Vec<_>>().join(" ")
+		)?;
+	}
+	Ok(())
+}
+
+/// Delete each named launcher and its record, leaving any file at its path that isn't crabx's.
+pub fn uninstall(names: Vec<String>) -> Result<()> {
+	let _lock = Launcher::lock()?;
+	// Every name is checked before any is removed, so a typo uninstalls nothing.
+	let launchers = names
+		.iter()
+		.map(|name| {
+			let lower = name.to_ascii_lowercase();
+			// The recorded name, else the Windows file name `crabx list` shows, `.exe` and all.
+			for name in [
+				Some(lower.as_str()),
+				lower.strip_suffix(EXE).filter(|_| !EXE.is_empty()),
+			]
+			.into_iter()
+			.flatten()
+			{
+				if valid(name)
+					&& let Some(launcher) = Launcher::load(name)?
+				{
+					return Ok((name.to_owned(), launcher));
+				}
+			}
+			bail!("no launcher is named {name:?}; `crabx list` shows those crabx installed")
+		})
+		.collect::<Result<Vec<_>>>()?;
+	for (name, launcher) in launchers {
+		match launcher.found()? {
+			Found::Launcher => {
+				#[cfg(unix)]
+				fs::remove_file(&launcher.path).with_context(|| format!("delete {}", launcher.path.display()))?;
+				// A running launcher can't be deleted, but can move aside for the next install's sweep.
+				#[cfg(windows)]
+				drop(retire(&launcher.path)?);
+				eprintln!("crabx uninstall: deleted {}", launcher.path.display());
+			}
+			Found::Missing => eprintln!(
+				"crabx uninstall: {} was already deleted; forgetting it",
+				launcher.path.display()
+			),
+			Found::Other => eprintln!(
+				"crabx uninstall: {} is no longer crabx's launcher, so it stays; forgetting it",
+				launcher.path.display()
+			),
+		}
+		Launcher::forget(&name)?;
+	}
+	Ok(())
+}
+
+/// `arg` as a shell word: unchanged when plain, else single-quoted.
+fn quote(arg: &str) -> std::borrow::Cow<'_, str> {
+	let plain = |c: char| c.is_ascii_alphanumeric() || "@%+=:,./_-".contains(c);
+	if !arg.is_empty() && arg.chars().all(plain) {
+		return arg.into();
+	}
+	// PowerShell doubles a single quote inside one; POSIX shells close, escape, and reopen.
+	let escaped = if cfg!(windows) { "''" } else { r"'\''" };
+	format!("'{}'", arg.replace('\'', escaped)).into()
 }
 
 /// Whether `name` can be a launcher's name: a binary's file name, which `args` can look up again.
@@ -515,13 +657,7 @@ fn replace<F>(file: tempfile::NamedTempFile<F>, target: &Path) -> Result<()> {
 	#[cfg(windows)]
 	if fs::symlink_metadata(target).is_ok() {
 		// Windows can't replace a running program, but can rename it out of the way.
-		let old = target.parent().context("a launcher has no directory")?.join(OLD);
-		fs::create_dir_all(&old).with_context(|| format!("create {}", old.display()))?;
-		let old = tempfile::Builder::new()
-			.prefix(RETIRED)
-			.make_in(&old, |path| fs::rename(target, path))
-			.with_context(|| format!("move {} aside", target.display()))?
-			.into_temp_path();
+		let old = retire(target)?;
 		if let Err(error) = file.persist(target) {
 			old.persist(target).map_err(|error| error.error)?;
 			return Err(error.error).with_context(|| format!("write {}", target.display()));
@@ -533,6 +669,18 @@ fn replace<F>(file: tempfile::NamedTempFile<F>, target: &Path) -> Result<()> {
 		.map_err(|error| error.error)
 		.with_context(|| format!("write {}", target.display()))?;
 	Ok(())
+}
+
+/// Move `target` into `OLD`; dropping the result deletes it, unless it is still running.
+#[cfg(windows)]
+fn retire(target: &Path) -> Result<tempfile::TempPath> {
+	let old = target.parent().context("a launcher has no directory")?.join(OLD);
+	fs::create_dir_all(&old).with_context(|| format!("create {}", old.display()))?;
+	Ok(tempfile::Builder::new()
+		.prefix(RETIRED)
+		.make_in(&old, |path| fs::rename(target, path))
+		.with_context(|| format!("move {} aside", target.display()))?
+		.into_temp_path())
 }
 
 /// The directory, inside the install directory so a rename stays on its volume, where Windows
@@ -622,6 +770,15 @@ if (($path -split ';') -notcontains $dir) {
 
 #[cfg(test)]
 mod tests {
+	#[test]
+	fn quote_keeps_plain_words_and_quotes_the_rest() {
+		assert_eq!(super::quote("--bin=moq-relay"), "--bin=moq-relay");
+		assert_eq!(super::quote("my tool"), "'my tool'");
+		assert_eq!(super::quote(""), "''");
+		#[cfg(unix)]
+		assert_eq!(super::quote("it's"), r"'it'\''s'");
+	}
+
 	#[test]
 	fn sha256_is_lowercase_hex() {
 		let temp = tempfile::tempdir().unwrap();

@@ -58,6 +58,8 @@
               git
               gh
               actionlint
+              zizmor
+              cargo-deny
               shellcheck
               shfmt
               taplo
