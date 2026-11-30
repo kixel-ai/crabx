@@ -81,7 +81,7 @@ impl NoBuild {
 		match self {
 			Self::Flag => "pass --build instead of --no-build to compile it",
 			// --build conflicts with CRABX_NO_BUILD=1, so the variable has to go first.
-			Self::Env => "unset CRABX_NO_BUILD (or set it to 0) and pass --build to compile it",
+			Self::Env => "unset CRABX_NO_BUILD (or set it to 0) and pass --build without --no-build to compile it",
 		}
 	}
 }
@@ -94,9 +94,6 @@ impl Args {
 	}
 
 	fn no_build_from(&self, env: Result<String, std::env::VarError>) -> Result<Option<NoBuild>> {
-		if self.no_build {
-			return Ok(Some(NoBuild::Flag));
-		}
 		let set = match env {
 			Ok(value) => match value.as_str() {
 				"1" | "true" => true,
@@ -112,7 +109,14 @@ impl Args {
 			!(set && self.build),
 			"--build compiles, which CRABX_NO_BUILD refuses; unset CRABX_NO_BUILD (or set it to 0) to use --build"
 		);
-		Ok(set.then_some(NoBuild::Env))
+		// The variable outranks the flag, since only its recovery also clears the flag's.
+		Ok(if set {
+			Some(NoBuild::Env)
+		} else if self.no_build {
+			Some(NoBuild::Flag)
+		} else {
+			None
+		})
 	}
 }
 
@@ -179,7 +183,9 @@ mod tests {
 		let build = parse(&["--build"]).unwrap();
 		let set = |value: &str| Ok(value.to_owned());
 		assert_eq!(flag.no_build_from(set("0")).unwrap(), Some(NoBuild::Flag));
-		assert_eq!(flag.no_build_from(set("junk")).unwrap(), Some(NoBuild::Flag));
+		// Both set, as in a refresh the variable started: the recovery has to clear the variable.
+		assert_eq!(flag.no_build_from(set("1")).unwrap(), Some(NoBuild::Env));
+		assert!(flag.no_build_from(set("junk")).is_err());
 		assert_eq!(default.no_build_from(Err(VarError::NotPresent)).unwrap(), None);
 		for on in ["1", "true"] {
 			assert_eq!(default.no_build_from(set(on)).unwrap(), Some(NoBuild::Env));

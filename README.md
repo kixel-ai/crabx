@@ -206,7 +206,8 @@ only when the release it comes from, after any redirect, is tagged with that ver
 `releases/latest/download` or a rolling tag like `nightly` that holds another version is no
 usable prebuilt binary. The verified result
 stays with the cached entry; a pinned, cached invocation makes no network request and
-requires neither Cargo nor GitHub's CLI.
+requires neither Cargo nor GitHub's CLI, unless `--no-build` skips its cached source build to
+download the release again.
 
 ### Source builds and quickinstall
 
