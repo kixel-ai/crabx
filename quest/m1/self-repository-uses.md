@@ -6,6 +6,7 @@ Every `uses: ./...` in `.github/` uses GitHub's `$/` self-repository syntax, so 
 
 ## Plan
 
+- Decided 2026-11-30 (maintainer, /quest-run): ✅ keep this follow-up (rejected: drop).
 - `$/` needs runner 2.336.0+ (GitHub-hosted runners are current) and isn't available on GitHub Enterprise Server; the pipeline is called from github.com repositories only.
 - Changing `crabx*.yml` or `crabx-archives/` means dispatching `crabx-test.yml` and `e2e.yml` before queueing, per `CONTRIBUTING.md`.
 
