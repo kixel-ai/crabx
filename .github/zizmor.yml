@@ -1,0 +1,6 @@
+rules:
+  # GitHub's `$/` self-repository syntax would pin crabx.yml's archives action to the running
+  # commit instead of a `.crabx` checkout, but actionlint (1.7.12) rejects it; adopt it once
+  # actionlint accepts it (rhysd/actionlint#711).
+  self-repository:
+    disable: true

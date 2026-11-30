@@ -234,6 +234,17 @@ jobs:
             python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e \
             python -B -m unittest -v test_release.Install.test_bootstrap_moves_to_the_install_directory_when_it_cannot_run_in_tmp
 
+  # New RustSec advisories against the locked dependency tree; `just check` stays offline.
+  advisories:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/nix
+      - run: nix develop --command cargo deny --locked check advisories
+
   # The documented `curl | sh`, from crabx.kixel.me, and the page there; install-ps1 runs the
   # documented `curl.exe | iex` the same way.
   site:
