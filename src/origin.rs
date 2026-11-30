@@ -158,18 +158,19 @@ pub fn other_release(asset: &Url, version: &Version) -> Result<bool> {
 }
 
 /// The `(repository, tag)` of a GitHub release asset URL, and none for any other URL.
-fn release(url: &Url) -> Result<Option<(String, String)>> {
+pub fn release(url: &Url) -> Result<Option<(String, String)>> {
 	let Some(repo) = repository_url(url)? else {
 		return Ok(None);
 	};
-	let Some(tag) = url
-		.path()
-		.split("/releases/download/")
-		.nth(1)
-		.and_then(|rest| rest.split('/').next())
+	let mut path = url.path_segments().into_iter().flatten().skip(2);
+	let (Some("releases"), Some("download"), Some(tag), Some(asset)) =
+		(path.next(), path.next(), path.next(), path.next())
 	else {
 		return Ok(None);
 	};
+	if tag.is_empty() || asset.is_empty() {
+		return Ok(None);
+	}
 	let tag = percent_encoding::percent_decode_str(tag)
 		.decode_utf8()
 		.context("invalid release tag")?;
@@ -345,6 +346,23 @@ mod tests {
 			asset(&latest, &[vec![tagged.clone()], vec![query], vec![encoded]]),
 			tagged
 		);
+	}
+
+	#[test]
+	fn only_github_release_download_paths_name_release_tags() {
+		for path in [
+			"https://github.com/a/b/raw/main/releases/download/v1.0.0/tool.tgz",
+			"https://github.com/a/b/releases/download//tool.tgz",
+			"https://github.com/a/b/releases/download/v1.0.0",
+			"https://github.com/a/b/releases/download/v1.0.0/",
+			"https://example.com/a/b/releases/download/v1.0.0/tool.tgz",
+		] {
+			assert!(release(&url(path)).unwrap().is_none(), "{path}");
+		}
+		let encoded = url("https://www.github.com/A/b/releases/download/tool%2Fv1.0.0/tool.tgz");
+		assert_eq!(release(&encoded).unwrap(), Some(("a/b".into(), "tool/v1.0.0".into())));
+		let malformed = url("https://github.com/a/b/releases/download/%FF/tool.tgz");
+		assert!(release(&malformed).is_err());
 	}
 
 	#[test]

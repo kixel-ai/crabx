@@ -179,8 +179,12 @@ def published(name, version, repo):
 
 def releasable(package):
     """Whether a manifest's package is one crates.io could hold, as discovery looks it up."""
+    publish = package.get("publish")
+    # Workspace inheritance is a table until Cargo resolves the manifest.
+    if publish is False or (isinstance(publish, list) and "crates-io" not in publish):
+        return False
     # A name crates.io cannot hold, such as a template's, is no release to look up.
-    return bool(package) and package.get("publish") != False and bool(re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", package.get("name", "")))
+    return bool(re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", package.get("name", "")))
 
 
 def manifests():

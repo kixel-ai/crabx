@@ -33,5 +33,4 @@ Changes to make:
 
 ## Related
 
-- [harden-trust-and-cargo](/quest/m0/harden-trust-and-cargo.md) - trust checks documented in `SECURITY.md`
 - [binary-named-launchers](/quest/m0/binary-named-launchers.md) - launcher docs in `README.md`
