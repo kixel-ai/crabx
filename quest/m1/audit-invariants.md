@@ -14,7 +14,7 @@ Priority hostile-input parser boundaries noted in the 2026-11-29 pre-release aud
 - `src/install.rs`: `elf_interpreter` (malformed/truncated ELF headers).
 - `pipeline/pipeline.py`: `skipped` / `rules_out`, `split_body`, and `collect` ZIP inspection.
 
-Once the invariants are cataloged and verified, link or summarize the invariant-to-test matrix in `SECURITY.md` (added by [security-md-and-docs](/quest/m0/security-md-and-docs.md)).
+Once the invariants are cataloged and verified, link or summarize the invariant-to-test matrix in `SECURITY.md`.
 
 ## Audit
 

@@ -24,12 +24,12 @@ setup.hidden = false;
 setup.addEventListener("submit", async (event) => {
 	event.preventDefault();
 	const button = setup.querySelector("button");
-	const parts = setup.elements.repo.value.trim().split("/");
-	const [owner, repo] = parts;
-	if (parts.length !== 2 || !/^[\w-]+$/.test(owner) || !/^[\w.-]+$/.test(repo) || repo.endsWith(".git")) {
-		status.textContent = "Enter the repository as owner/repo, such as kixel-ai/crabx.";
+	const parsed = parseRepo(setup.elements.repo.value);
+	if (!parsed) {
+		status.textContent = "Enter the repository as owner/repo or its GitHub URL, such as kixel-ai/crabx.";
 		return;
 	}
+	const [owner, repo] = parsed;
 	button.disabled = true;
 	status.textContent = "Checking the repository...";
 	try {

@@ -16,4 +16,3 @@ Added 2026-11-29 after `/quest-plan` review caught that merging the `m0` quests 
 - [harden-trust-and-cargo](/quest/m0/harden-trust-and-cargo.md) - included in this release
 - [installer-self-install](/quest/m0/installer-self-install.md) - deployed installers match this release
 - [binary-named-launchers](/quest/m0/binary-named-launchers.md) - included in this release
-- [security-md-and-docs](/quest/m0/security-md-and-docs.md) - README and SECURITY.md ship with this release
