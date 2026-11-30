@@ -68,6 +68,9 @@ jobs:
         # Hash-pinned wheels only, so pip never builds an sdist or fetches an unpinned dependency.
         run: |
           python3 -m pip install --require-hashes --only-binary=:all: -r .crabx/pipeline/requirements.txt
+      # Embeds each binary's dependency list for `cargo audit bin`, from a release pinned by SHA-256.
+      - name: cargo-auditable
+        run: python3 .crabx/pipeline/pipeline.py cargo-auditable
       - name: Build every binary and archive
         id: build
         env:

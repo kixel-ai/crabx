@@ -52,6 +52,8 @@
               quest-cli
               just
               cargo-nextest
+              # The pipeline's tests classify builds through its rustc wrapper.
+              cargo-auditable
               jq
               git
               gh
