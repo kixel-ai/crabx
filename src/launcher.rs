@@ -74,7 +74,13 @@ pub fn args(name: &str, args: impl Iterator<Item = OsString>) -> Result<cli::Arg
 /// Run `crabx install [OPTIONS] [CRATE[@VERSION]]`, given the arguments after `install`.
 pub fn install(args: Vec<OsString>) -> Result<()> {
 	let dir = directory()?;
-	let Some(last) = args.last() else {
+	// `crabx install crabx` is bare `crabx install`: both put this crabx on PATH.
+	let bare = match args.as_slice() {
+		[] => true,
+		[krate] => krate.eq_ignore_ascii_case("crabx"),
+		_ => false,
+	};
+	let Some(last) = args.last().filter(|_| !bare) else {
 		let _lock = Launcher::lock()?;
 		install_self(&dir)?;
 		return on_path(&dir);
@@ -99,7 +105,7 @@ pub fn install(args: Vec<OsString>) -> Result<()> {
 	let spec = cli::Spec::parse(&krate)?;
 	ensure!(
 		!spec.name.eq_ignore_ascii_case("crabx"),
-		"crabx is the runner's own name; `crabx install` installs crabx itself, and `crabx crabx@VERSION` runs a published crabx"
+		"`crabx install crabx` takes no version or options: it puts this crabx on PATH, so install another version with `npx @kixel/crabx@VERSION install crabx`, or run one with `crabx crabx@VERSION`"
 	);
 	// With --bin the launcher's name is known now, so a conflict fails before a long --build. Checked
 	// under the lock, so a concurrent relink can't pair a new link with its old digest; released
