@@ -479,6 +479,9 @@ impl Artifact<'_> {
 }
 
 #[cfg(test)]
+mod differential;
+
+#[cfg(test)]
 mod tests {
 	use super::*;
 
@@ -762,78 +765,6 @@ mod tests {
 		claims.deprecated_github.workflow_repository = Some("a/b".into());
 		claims.deprecated_github.workflow_ref = Some("refs/pull/1/merge".into());
 		assert!(artifact.authorize(&claims, identity).is_err());
-	}
-
-	#[test]
-	fn real_attestation_rejects_changed_digest_identity_signature_and_log() {
-		let root = TrustedRoot::from_json(include_str!("../tests/data/trusted-root.json")).unwrap();
-		let verifier = Verifier::new(&root).unwrap();
-		let json = include_str!("../tests/data/pipeline-attestation.json");
-		let bundle = Bundle::from_json(json).unwrap();
-		// crabx 0.1.0's Windows archive, signed from a branch by the pipeline.
-		let digest = "ad37ee971cde7a8ada1a29ee78660e4adeaab0e9cd768aa1052dc9e60174d23e";
-		let version = Version::new(0, 1, 0);
-		let url = reqwest::Url::parse(
-			"https://github.com/kixel-ai/crabx/releases/download/crabx-v0.1.0/crabx-x86_64-pc-windows-msvc-v0.1.0.tgz",
-		)
-		.unwrap();
-		let artifact = Artifact {
-			digest,
-			repo: "kixel-ai/crabx",
-			name: "crabx",
-			version: &version,
-			asset: &url,
-		};
-		verify_bundle(&verifier, &bundle, artifact).unwrap();
-		let zero = "00".repeat(32);
-		for wrong in [
-			Artifact {
-				digest: &zero,
-				..artifact
-			},
-			Artifact {
-				repo: "evil/fork",
-				..artifact
-			},
-		] {
-			assert!(verify_bundle(&verifier, &bundle, wrong).is_err());
-		}
-		let mut tampered: serde_json::Value = serde_json::from_str(json).unwrap();
-		tampered["dsseEnvelope"]["signatures"][0]["sig"] = "AAAA".into();
-		let tampered = Bundle::from_json(&serde_json::to_string(&tampered).unwrap()).unwrap();
-		assert!(verify_bundle(&verifier, &tampered, artifact).is_err());
-		let mut tampered: serde_json::Value = serde_json::from_str(json).unwrap();
-		tampered["verificationMaterial"]["tlogEntries"][0]["integratedTime"] = "1".into();
-		let tampered = Bundle::from_json(&serde_json::to_string(&tampered).unwrap()).unwrap();
-		assert!(verify_bundle(&verifier, &tampered, artifact).is_err());
-	}
-
-	#[test]
-	fn a_valid_author_attestation_from_a_branch_is_refused() {
-		let root = TrustedRoot::from_json(include_str!("../tests/data/trusted-root.json")).unwrap();
-		let verifier = Verifier::new(&root).unwrap();
-		let bundle = Bundle::from_json(include_str!("../tests/data/attestation.json")).unwrap();
-		let version = Version::new(1, 2, 3);
-		let url =
-			reqwest::Url::parse("https://github.com/prefix-dev/sigstore-example/releases/download/v1.2.3/asset.tgz")
-				.unwrap();
-		// The signature, log, and repository are valid; only a pipeline's signed version binds a branch build.
-		let error = verify_bundle(
-			&verifier,
-			&bundle,
-			Artifact {
-				digest: "54303491a8418fbed24344b513546182c29b43bf282ceb433af65e2299f9271f",
-				repo: "prefix-dev/sigstore-example",
-				name: "sigstore-example",
-				version: &version,
-				asset: &url,
-			},
-		)
-		.unwrap_err();
-		assert!(
-			error.to_string().contains("not signed by the crabx pipeline"),
-			"{error}"
-		);
 	}
 
 	#[test]

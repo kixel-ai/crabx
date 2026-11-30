@@ -145,7 +145,9 @@ jobs:
       - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
         with:
           tool: nextest
-      - run: cargo nextest run --locked
+      # The differential attestation tests compare against the dev shell's pinned gh, which
+      # `just ci` runs on Linux; the image's unpinned gh would decide their cases here.
+      - run: cargo nextest run --locked -E 'not test(/^trust::differential::/)'
 
   # The documented `curl.exe | iex`, run on this checkout's installer. It downloads the published
   # release, so it needs no build and runs whatever the e2e legs do.
