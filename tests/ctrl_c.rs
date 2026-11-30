@@ -80,7 +80,7 @@ fn ctrl_c_waits_for_the_crate_and_exits_with_its_code() {
 
 	let name = format!("crabx-ctrl-c-fixture-{}", std::process::id());
 	let base = directories::BaseDirs::new().unwrap();
-	let host = base.cache_dir().join("crabx/v2").join(binstalk::TARGET);
+	let host = base.cache_dir().join("crabx/v2").join(env!("TARGET"));
 	let _cleanup = Cleanup(vec![
 		host.join("author").join(&name),
 		host.join("attested").join(format!("{name}.lock")),
