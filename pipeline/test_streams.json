@@ -1,0 +1,142 @@
+{
+ "recorded_with": "cargo 1.100.0, --keep-going --message-format=json-diagnostic-rendered-ansi --color=never",
+ "cases": {
+  "bad_concat": {
+   "stdout": [
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"app\",\"src_path\":\"/work/ws/member/src/main.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"expected a literal\",\"code\":null,\"level\":\"error\",\"spans\":[{\"file_name\":\"member/src/main.rs\",\"byte_start\":36,\"byte_end\":39,\"line_start\":2,\"line_end\":2,\"column_start\":24,\"column_end\":27,\"is_primary\":true,\"text\":[{\"text\":\"compile_error!(concat!(foo));\",\"highlight_start\":24,\"highlight_end\":27}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null}],\"children\":[{\"message\":\"only literals (like `\\\"foo\\\"`, `-42` and `3.14`) can be passed to `concat!()`\",\"code\":null,\"level\":\"note\",\"spans\":[],\"children\":[],\"rendered\":null}]}}",
+    "{\"reason\":\"build-finished\",\"success\":false}"
+   ],
+   "stderr": "error: could not compile `app` (bin \"app\") due to 1 previous error\n"
+  },
+  "braces": {
+   "stdout": [
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"app\",\"src_path\":\"/work/ws/member/src/main.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"brace form\",\"code\":null,\"level\":\"error\",\"spans\":[{\"file_name\":\"member/src/main.rs\",\"byte_start\":13,\"byte_end\":44,\"line_start\":2,\"line_end\":2,\"column_start\":1,\"column_end\":32,\"is_primary\":true,\"text\":[{\"text\":\"compile_error! { \\\"brace form\\\" }\",\"highlight_start\":1,\"highlight_end\":32}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null}],\"children\":[]}}",
+    "{\"reason\":\"build-finished\",\"success\":false}"
+   ],
+   "stderr": "error: could not compile `app` (bin \"app\") due to 1 previous error\n"
+  },
+  "build_script": {
+   "stdout": [
+    "{\"reason\":\"build-finished\",\"success\":false}"
+   ],
+   "stderr": "error: failed to run custom build command for `app v0.1.0 (/work/ws/member)`\n"
+  },
+  "concat": {
+   "stdout": [
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"app\",\"src_path\":\"/work/ws/member/src/main.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"app does not support windows\",\"code\":null,\"level\":\"error\",\"spans\":[{\"file_name\":\"member/src/main.rs\",\"byte_start\":13,\"byte_end\":72,\"line_start\":2,\"line_end\":2,\"column_start\":1,\"column_end\":60,\"is_primary\":true,\"text\":[{\"text\":\"compile_error!(concat!(\\\"app does not support \\\", \\\"windows\\\"));\",\"highlight_start\":1,\"highlight_end\":60}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null}],\"children\":[]}}",
+    "{\"reason\":\"build-finished\",\"success\":false}"
+   ],
+   "stderr": "error: could not compile `app` (bin \"app\") due to 1 previous error\n"
+  },
+  "dep_err": {
+   "stdout": [
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/dep_err#0.1.0\",\"manifest_path\":\"/work/dep_err/Cargo.toml\",\"target\":{\"kind\":[\"lib\"],\"crate_types\":[\"lib\"],\"name\":\"dep_err\",\"src_path\":\"/work/dep_err/src/lib.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":true,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"dep says no\",\"code\":null,\"level\":\"error\",\"spans\":[{\"file_name\":\"/work/dep_err/src/lib.rs\",\"byte_start\":0,\"byte_end\":29,\"line_start\":1,\"line_end\":1,\"column_start\":1,\"column_end\":30,\"is_primary\":true,\"text\":[{\"text\":\"compile_error!(\\\"dep says no\\\");\",\"highlight_start\":1,\"highlight_end\":30}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null}],\"children\":[]}}",
+    "{\"reason\":\"build-finished\",\"success\":false}"
+   ],
+   "stderr": "error: could not compile `dep_err` (lib) due to 1 previous error\n"
+  },
+  "dep_macro": {
+   "stdout": [
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"app\",\"src_path\":\"/work/ws/member/src/main.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"via a dependency's macro\",\"code\":null,\"level\":\"error\",\"spans\":[{\"file_name\":\"/work/dep_macro/src/lib.rs\",\"byte_start\":54,\"byte_end\":72,\"line_start\":1,\"line_end\":1,\"column_start\":55,\"column_end\":73,\"is_primary\":true,\"text\":[{\"text\":\"#[macro_export] macro_rules! nope { ($m:literal) => { compile_error!($m); }; }\",\"highlight_start\":55,\"highlight_end\":73}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":{\"span\":{\"file_name\":\"member/src/main.rs\",\"byte_start\":13,\"byte_end\":57,\"line_start\":2,\"line_end\":2,\"column_start\":1,\"column_end\":45,\"is_primary\":false,\"text\":[{\"text\":\"dep_macro::nope!(\\\"via a dependency's macro\\\");\",\"highlight_start\":1,\"highlight_end\":45}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null},\"macro_decl_name\":\"dep_macro::nope!\",\"def_site_span\":{\"file_name\":\"/work/dep_macro/src/lib.rs\",\"byte_start\":16,\"byte_end\":33,\"line_start\":1,\"line_end\":1,\"column_start\":17,\"column_end\":34,\"is_primary\":false,\"text\":[{\"text\":\"#[macro_export] macro_rules! nope { ($m:literal) => { compile_error!($m); }; }\",\"highlight_start\":17,\"highlight_end\":34}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null}}}],\"children\":[]}}",
+    "{\"reason\":\"build-finished\",\"success\":false}"
+   ],
+   "stderr": "error: could not compile `app` (bin \"app\") due to 1 previous error\n"
+  },
+  "direct": {
+   "stdout": [
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"app\",\"src_path\":\"/work/ws/member/src/main.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"app does not support unix\",\"code\":null,\"level\":\"error\",\"spans\":[{\"file_name\":\"member/src/main.rs\",\"byte_start\":13,\"byte_end\":56,\"line_start\":2,\"line_end\":2,\"column_start\":1,\"column_end\":44,\"is_primary\":true,\"text\":[{\"text\":\"compile_error!(\\\"app does not support unix\\\");\",\"highlight_start\":1,\"highlight_end\":44}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null}],\"children\":[]}}",
+    "{\"reason\":\"build-finished\",\"success\":false}"
+   ],
+   "stderr": "error: could not compile `app` (bin \"app\") due to 1 previous error\n"
+  },
+  "empty": {
+   "stdout": [
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"app\",\"src_path\":\"/work/ws/member/src/main.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"compile_error! takes 1 argument\",\"code\":null,\"level\":\"error\",\"spans\":[{\"file_name\":\"member/src/main.rs\",\"byte_start\":13,\"byte_end\":29,\"line_start\":2,\"line_end\":2,\"column_start\":1,\"column_end\":17,\"is_primary\":true,\"text\":[{\"text\":\"compile_error!();\",\"highlight_start\":1,\"highlight_end\":17}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null}],\"children\":[]}}",
+    "{\"reason\":\"build-finished\",\"success\":false}"
+   ],
+   "stderr": "error: could not compile `app` (bin \"app\") due to 1 previous error\n"
+  },
+  "env_arg": {
+   "stdout": [
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"app\",\"src_path\":\"/work/ws/member/src/main.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"environment variable `CRABX_NOT_SET` not defined at compile time\",\"code\":null,\"level\":\"error\",\"spans\":[{\"file_name\":\"member/src/main.rs\",\"byte_start\":28,\"byte_end\":49,\"line_start\":2,\"line_end\":2,\"column_start\":16,\"column_end\":37,\"is_primary\":true,\"text\":[{\"text\":\"compile_error!(env!(\\\"CRABX_NOT_SET\\\"));\",\"highlight_start\":16,\"highlight_end\":37}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":{\"span\":{\"file_name\":\"member/src/main.rs\",\"byte_start\":28,\"byte_end\":49,\"line_start\":2,\"line_end\":2,\"column_start\":16,\"column_end\":37,\"is_primary\":false,\"text\":[{\"text\":\"compile_error!(env!(\\\"CRABX_NOT_SET\\\"));\",\"highlight_start\":16,\"highlight_end\":37}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null},\"macro_decl_name\":\"env!\",\"def_site_span\":{\"file_name\":\"/toolchain/lib/rustlib/src/rust/library/core/src/macros/mod.rs\",\"byte_start\":38021,\"byte_end\":38037,\"line_start\":1076,\"line_end\":1076,\"column_start\":5,\"column_end\":21,\"is_primary\":false,\"text\":[{\"text\":\"    macro_rules! env {\",\"highlight_start\":5,\"highlight_end\":21}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null}}}],\"children\":[{\"message\":\"use `std::env::var(\\\"CRABX_NOT_SET\\\")` to read the variable at run time\",\"code\":null,\"level\":\"help\",\"spans\":[],\"children\":[],\"rendered\":null}]}}",
+    "{\"reason\":\"build-finished\",\"success\":false}"
+   ],
+   "stderr": "error: could not compile `app` (bin \"app\") due to 1 previous error\n"
+  },
+  "ident_arg": {
+   "stdout": [
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"app\",\"src_path\":\"/work/ws/member/src/main.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"argument must be a string literal\",\"code\":null,\"level\":\"error\",\"spans\":[{\"file_name\":\"member/src/main.rs\",\"byte_start\":28,\"byte_end\":31,\"line_start\":2,\"line_end\":2,\"column_start\":16,\"column_end\":19,\"is_primary\":true,\"text\":[{\"text\":\"compile_error!(foo);\",\"highlight_start\":16,\"highlight_end\":19}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null}],\"children\":[]}}",
+    "{\"reason\":\"build-finished\",\"success\":false}"
+   ],
+   "stderr": "error: could not compile `app` (bin \"app\") due to 1 previous error\n"
+  },
+  "int_arg": {
+   "stdout": [
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"app\",\"src_path\":\"/work/ws/member/src/main.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"argument must be a string literal\",\"code\":null,\"level\":\"error\",\"spans\":[{\"file_name\":\"member/src/main.rs\",\"byte_start\":28,\"byte_end\":29,\"line_start\":2,\"line_end\":2,\"column_start\":16,\"column_end\":17,\"is_primary\":true,\"text\":[{\"text\":\"compile_error!(5);\",\"highlight_start\":16,\"highlight_end\":17}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null}],\"children\":[]}}",
+    "{\"reason\":\"build-finished\",\"success\":false}"
+   ],
+   "stderr": "error: could not compile `app` (bin \"app\") due to 1 previous error\n"
+  },
+  "linker": {
+   "stdout": [
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"app\",\"src_path\":\"/work/ws/member/src/main.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"linking with `cc` failed: exit status: 1\",\"code\":null,\"level\":\"error\",\"spans\":[],\"children\":[{\"message\":\" \\\"cc\\\" \\\"-m64\\\" \\\"/work/tgt/debug/build/app/2efc82ce74312998/out/rustc5nMGQ8/symbols.o\\\" \\\"<2 object files omitted>\\\" \\\"-Wl,--as-needed\\\" \\\"-Wl,-Bdynamic\\\" \\\"-lnonexistent_\",\"code\":null,\"level\":\"note\",\"spans\":[],\"children\":[],\"rendered\":null},{\"message\":\"some arguments are omitted. use `--verbose` to show all linker arguments\",\"code\":null,\"level\":\"note\",\"spans\":[],\"children\":[],\"rendered\":null},{\"message\":\"rust-lld: error: unable to find library -lnonexistent_lib_xyz\\ncollect2: error: ld returned 1 exit status\\n\",\"code\":null,\"level\":\"note\",\"spans\":[],\"children\":[],\"rendered\":null}]}}",
+    "{\"reason\":\"build-finished\",\"success\":false}"
+   ],
+   "stderr": "error: could not compile `app` (bin \"app\") due to 1 previous error\n"
+  },
+  "multiline": {
+   "stdout": [
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"app\",\"src_path\":\"/work/ws/member/src/main.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"multi line\",\"code\":null,\"level\":\"error\",\"spans\":[{\"file_name\":\"member/src/main.rs\",\"byte_start\":13,\"byte_end\":54,\"line_start\":2,\"line_end\":5,\"column_start\":1,\"column_end\":2,\"is_primary\":true,\"text\":[{\"text\":\"compile_error!(\",\"highlight_start\":1,\"highlight_end\":16},{\"text\":\"    \\\"multi \\\\\",\"highlight_start\":1,\"highlight_end\":13},{\"text\":\"     line\\\"\",\"highlight_start\":1,\"highlight_end\":11},{\"text\":\");\",\"highlight_start\":1,\"highlight_end\":2}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null}],\"children\":[]}}",
+    "{\"reason\":\"build-finished\",\"success\":false}"
+   ],
+   "stderr": "error: could not compile `app` (bin \"app\") due to 1 previous error\n"
+  },
+  "own_macro": {
+   "stdout": [
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"app\",\"src_path\":\"/work/ws/member/src/main.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"own macro says no\",\"code\":null,\"level\":\"error\",\"spans\":[{\"file_name\":\"member/src/main.rs\",\"byte_start\":45,\"byte_end\":63,\"line_start\":1,\"line_end\":1,\"column_start\":46,\"column_end\":64,\"is_primary\":true,\"text\":[{\"text\":\"macro_rules! unsupported { ($m:literal) => { compile_error!($m); }; }\",\"highlight_start\":46,\"highlight_end\":64}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":{\"span\":{\"file_name\":\"member/src/main.rs\",\"byte_start\":83,\"byte_end\":116,\"line_start\":3,\"line_end\":3,\"column_start\":1,\"column_end\":34,\"is_primary\":false,\"text\":[{\"text\":\"unsupported!(\\\"own macro says no\\\");\",\"highlight_start\":1,\"highlight_end\":34}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null},\"macro_decl_name\":\"unsupported!\",\"def_site_span\":{\"file_name\":\"member/src/main.rs\",\"byte_start\":0,\"byte_end\":24,\"line_start\":1,\"line_end\":1,\"column_start\":1,\"column_end\":25,\"is_primary\":false,\"text\":[{\"text\":\"macro_rules! unsupported { ($m:literal) => { compile_error!($m); }; }\",\"highlight_start\":1,\"highlight_end\":25}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null}}}],\"children\":[]}}",
+    "{\"reason\":\"build-finished\",\"success\":false}"
+   ],
+   "stderr": "error: could not compile `app` (bin \"app\") due to 1 previous error\n"
+  },
+  "own_macro_int": {
+   "stdout": [
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"app\",\"src_path\":\"/work/ws/member/src/main.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"argument must be a string literal\",\"code\":null,\"level\":\"error\",\"spans\":[{\"file_name\":\"member/src/main.rs\",\"byte_start\":76,\"byte_end\":77,\"line_start\":3,\"line_end\":3,\"column_start\":4,\"column_end\":5,\"is_primary\":true,\"text\":[{\"text\":\"u!(5);\",\"highlight_start\":4,\"highlight_end\":5}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null}],\"children\":[]}}",
+    "{\"reason\":\"build-finished\",\"success\":false}"
+   ],
+   "stderr": "error: could not compile `app` (bin \"app\") due to 1 previous error\n"
+  },
+  "plus_type_error": {
+   "stdout": [
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"app\",\"src_path\":\"/work/ws/member/src/main.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"app does not support unix\",\"code\":null,\"level\":\"error\",\"spans\":[{\"file_name\":\"member/src/main.rs\",\"byte_start\":13,\"byte_end\":56,\"line_start\":2,\"line_end\":2,\"column_start\":1,\"column_end\":44,\"is_primary\":true,\"text\":[{\"text\":\"compile_error!(\\\"app does not support unix\\\");\",\"highlight_start\":1,\"highlight_end\":44}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null}],\"children\":[]}}",
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"app\",\"src_path\":\"/work/ws/member/src/main.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"mismatched types\",\"code\":{\"code\":\"E0308\"},\"level\":\"error\",\"spans\":[{\"file_name\":\"member/src/main.rs\",\"byte_start\":83,\"byte_end\":86,\"line_start\":3,\"line_end\":3,\"column_start\":26,\"column_end\":29,\"is_primary\":true,\"text\":[{\"text\":\"fn main() { let x: u32 = \\\"s\\\"; }\",\"highlight_start\":26,\"highlight_end\":29}],\"label\":\"expected `u32`, found `&str`\",\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null},{\"file_name\":\"member/src/main.rs\",\"byte_start\":77,\"byte_end\":80,\"line_start\":3,\"line_end\":3,\"column_start\":20,\"column_end\":23,\"is_primary\":false,\"text\":[{\"text\":\"fn main() { let x: u32 = \\\"s\\\"; }\",\"highlight_start\":20,\"highlight_end\":23}],\"label\":\"expected due to this\",\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null}],\"children\":[]}}",
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"app\",\"src_path\":\"/work/ws/member/src/main.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"For more information about this error, try `rustc --explain E0308`.\",\"code\":null,\"level\":\"failure-note\",\"spans\":[],\"children\":[]}}",
+    "{\"reason\":\"build-finished\",\"success\":false}"
+   ],
+   "stderr": "error: could not compile `app` (bin \"app\") due to 2 previous errors\n"
+  },
+  "two_args": {
+   "stdout": [
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"app\",\"src_path\":\"/work/ws/member/src/main.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"compile_error! takes 1 argument\",\"code\":null,\"level\":\"error\",\"spans\":[{\"file_name\":\"member/src/main.rs\",\"byte_start\":13,\"byte_end\":37,\"line_start\":2,\"line_end\":2,\"column_start\":1,\"column_end\":25,\"is_primary\":true,\"text\":[{\"text\":\"compile_error!(\\\"a\\\", \\\"b\\\");\",\"highlight_start\":1,\"highlight_end\":25}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null}],\"children\":[]}}",
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"app\",\"src_path\":\"/work/ws/member/src/main.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"a\",\"code\":null,\"level\":\"error\",\"spans\":[{\"file_name\":\"member/src/main.rs\",\"byte_start\":13,\"byte_end\":37,\"line_start\":2,\"line_end\":2,\"column_start\":1,\"column_end\":25,\"is_primary\":true,\"text\":[{\"text\":\"compile_error!(\\\"a\\\", \\\"b\\\");\",\"highlight_start\":1,\"highlight_end\":25}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null}],\"children\":[]}}",
+    "{\"reason\":\"build-finished\",\"success\":false}"
+   ],
+   "stderr": "error: could not compile `app` (bin \"app\") due to 2 previous errors\n"
+  },
+  "two_bins": {
+   "stdout": [
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"app\",\"src_path\":\"/work/ws/member/src/main.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"main bin does not support unix\",\"code\":null,\"level\":\"error\",\"spans\":[{\"file_name\":\"member/src/main.rs\",\"byte_start\":13,\"byte_end\":61,\"line_start\":2,\"line_end\":2,\"column_start\":1,\"column_end\":49,\"is_primary\":true,\"text\":[{\"text\":\"compile_error!(\\\"main bin does not support unix\\\");\",\"highlight_start\":1,\"highlight_end\":49}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null}],\"children\":[]}}",
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"b\",\"src_path\":\"/work/ws/member/src/bin/b.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"mismatched types\",\"code\":{\"code\":\"E0308\"},\"level\":\"error\",\"spans\":[{\"file_name\":\"member/src/bin/b.rs\",\"byte_start\":24,\"byte_end\":27,\"line_start\":1,\"line_end\":1,\"column_start\":25,\"column_end\":28,\"is_primary\":true,\"text\":[{\"text\":\"fn main(){ let x: u32 = \\\"s\\\"; }\",\"highlight_start\":25,\"highlight_end\":28}],\"label\":\"expected `u32`, found `&str`\",\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null},{\"file_name\":\"member/src/bin/b.rs\",\"byte_start\":18,\"byte_end\":21,\"line_start\":1,\"line_end\":1,\"column_start\":19,\"column_end\":22,\"is_primary\":false,\"text\":[{\"text\":\"fn main(){ let x: u32 = \\\"s\\\"; }\",\"highlight_start\":19,\"highlight_end\":22}],\"label\":\"expected due to this\",\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null}],\"children\":[]}}",
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"b\",\"src_path\":\"/work/ws/member/src/bin/b.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"For more information about this error, try `rustc --explain E0308`.\",\"code\":null,\"level\":\"failure-note\",\"spans\":[],\"children\":[]}}",
+    "{\"reason\":\"build-finished\",\"success\":false}"
+   ],
+   "stderr": "error: could not compile `app` (bin \"app\") due to 1 previous error\nwarning: build failed, waiting for other jobs to finish...\nerror: could not compile `app` (bin \"b\") due to 1 previous error\n"
+  },
+  "unknown_macro": {
+   "stdout": [
+    "{\"reason\":\"compiler-message\",\"package_id\":\"path+file:///work/ws/member#app@0.1.0\",\"manifest_path\":\"/work/ws/member/Cargo.toml\",\"target\":{\"kind\":[\"bin\"],\"crate_types\":[\"bin\"],\"name\":\"app\",\"src_path\":\"/work/ws/member/src/main.rs\",\"edition\":\"2021\",\"doc\":true,\"doctest\":false,\"test\":true},\"message\":{\"$message_type\":\"diagnostic\",\"message\":\"cannot find macro `unknown_macro` in this scope\",\"code\":null,\"level\":\"error\",\"spans\":[{\"file_name\":\"member/src/main.rs\",\"byte_start\":28,\"byte_end\":41,\"line_start\":2,\"line_end\":2,\"column_start\":16,\"column_end\":29,\"is_primary\":true,\"text\":[{\"text\":\"compile_error!(unknown_macro!());\",\"highlight_start\":16,\"highlight_end\":29}],\"label\":null,\"suggested_replacement\":null,\"suggestion_applicability\":null,\"expansion\":null}],\"children\":[]}}",
+    "{\"reason\":\"build-finished\",\"success\":false}"
+   ],
+   "stderr": "error: could not compile `app` (bin \"app\") due to 1 previous error\n"
+  }
+ }
+}

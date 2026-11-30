@@ -69,16 +69,25 @@ jobs:
         run: |
           python3 -m pip install --require-hashes --only-binary=:all: -r .crabx/pipeline/requirements.txt
       - name: Build every binary and archive
+        id: build
         env:
           ITEM: ${{ toJSON(matrix) }}
           TARGET: ${{ matrix.target }}
         run: python3 .crabx/pipeline/pipeline.py build
+      # A crate's own `compile_error!` ruled this target out, so the build wrote a skip record in place
+      # of the archive. The step's conclusion is how a dry run tells the two apart; keep its name in
+      # step with SKIPPED_STEP in pipeline.py.
+      - name: Target skipped
+        if: steps.build.outputs.skipped == 'true'
+        run: echo "The crate rules this target out with its own compile_error!, so the pipeline skips it."
       - if: inputs.upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: crabx-${{ matrix.name }}@${{ matrix.version }}@${{ matrix.target }}
-          # Exactly the archive this job built, under a name no other upload may reuse.
-          path: archives/${{ matrix.name }}-${{ matrix.target }}-v${{ matrix.version }}.tgz
+          # Exactly the archive or skip record this job built, under a name no other upload may reuse.
+          path: |
+            archives/${{ matrix.name }}-${{ matrix.target }}-v${{ matrix.version }}.tgz
+            archives/${{ matrix.name }}-${{ matrix.target }}-v${{ matrix.version }}.skip.json
           if-no-files-found: error
           overwrite: false
 

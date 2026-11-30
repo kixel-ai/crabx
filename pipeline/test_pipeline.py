@@ -1,5 +1,6 @@
 """Exercise release discovery, tag validation, and recovery without write credentials."""
 
+import contextlib
 import hashlib
 import importlib.util
 import io
@@ -7,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import struct
 import subprocess
@@ -158,7 +160,7 @@ class Pipeline(unittest.TestCase):
                     release = Path("target", target, "release")
                     release.mkdir(parents=True, exist_ok=True)
                     (release / "demo").write_bytes(binary)
-                    with patch.object(p, "run", side_effect=[json.dumps(metadata), ""]), patch.object(p, "notices", return_value=""):
+                    with patch.object(p, "run", return_value=json.dumps(metadata)), patch.object(p, "cargo", return_value=(0, [], "")), patch.object(p, "notices", return_value=""):
                         if error is None:
                             p.build(ITEM, target)
                             continue
@@ -325,31 +327,35 @@ class Pipeline(unittest.TestCase):
                     release.mkdir(parents=True, exist_ok=True)
                     for binary in ("demo", "tool"):
                         (release / (binary + exe)).write_bytes(elf() + binary.encode())
-                    with patch.object(p, "run", side_effect=[json.dumps(metadata), ""]) as run, patch.object(p, "notices", return_value="notices for " + target) as notices:
-                        p.build(ITEM, target)
+                    with patch.object(p, "run", return_value=json.dumps(metadata)), patch.object(p, "cargo", return_value=(0, [], "")) as cargo, patch.object(p, "notices", return_value="notices for " + target) as notices:
+                        self.assertFalse(p.build(ITEM, target))
                     self.assertEqual(notices.call_args.args[:2], (ITEM, target))
                     # glibc's floor is a zigbuild target suffix; musl links its own libc statically.
-                    self.assertEqual(run.call_args_list[1].args[-1], target + (".2.28" if target.endswith("-gnu") else ""))
-                    args = run.call_args_list[1].args
+                    args = cargo.call_args.args[0]
+                    self.assertEqual(args[-1], target + (".2.28" if target.endswith("-gnu") else ""))
                     self.assertEqual(args[args.index("--package") + 1], "demo@1.2.3")
+                    # Every failing target is reported, and each diagnostic can be told apart.
+                    self.assertLessEqual({"--keep-going", "--color=never", "--message-format=json-diagnostic-rendered-ansi"}, set(args))
                     root = f"demo-{target}-v1.2.3"
                     with tarfile.open(Path("archives", root + ".tgz")) as archive:
                         self.assertEqual(sorted(archive.getnames()), sorted([f"{root}/demo{exe}", f"{root}/tool{exe}", f"{root}/THIRD-PARTY-NOTICES.txt"]))
                         self.assertEqual(archive.extractfile(f"{root}/tool{exe}").read(), elf() + b"tool")
                         self.assertEqual(archive.extractfile(f"{root}/THIRD-PARTY-NOTICES.txt").read(), b"notices for " + target.encode())
                 # A crate missing any archive is not attested.
-                p.built({**ITEM, "targets": ["x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"]})
+                p.built({**ITEM, "targets": ["x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"]}, {})
                 with self.assertRaisesRegex(ValueError, "missing archive"):
-                    p.built(ITEM)
+                    p.built(ITEM, {})
+                # A target whose build recorded a skip needs no archive.
+                p.built(ITEM, {t: ["m"] for t, _ in p.TARGETS if not Path("archives", p.asset(ITEM, t)).exists()})
             finally:
                 os.chdir(cwd)
 
     def test_release_kind(self):
         for version, prerelease in (("1.0.0+build-5", False), ("1.0.0-rc.1+build-5", True)):
             item = {**ITEM, "version": version}
-            with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/demo"}), patch.object(p, "tag", return_value=ITEM["tag"]), patch.object(p, "api", side_effect=[None, {"id": 7}]) as api, patch.object(p, "run", return_value="[[]]"), patch.object(Path, "is_file", return_value=True):
+            with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/demo"}), patch.object(p, "tag", return_value=ITEM["tag"]), patch.object(p, "api", side_effect=[None, {"id": 7}, {"id": 7, "body": None}]) as api, patch.object(p, "run", return_value="[[]]"), patch.object(Path, "is_file", return_value=True):
                 p.publish(item)
-            self.assertEqual(api.call_args.kwargs["data"]["prerelease"], prerelease)
+            self.assertEqual(api.call_args_list[1].kwargs["data"]["prerelease"], prerelease)
 
     def test_partial_release_recovery(self):
         first = p.asset(ITEM, p.TARGETS[0][0])
@@ -397,7 +403,8 @@ class Pipeline(unittest.TestCase):
                 p.publish(ITEM)
         api.assert_not_called()
         # An asset deleted after the archive check is never replaced by an upload of nothing.
-        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/demo"}), patch.object(p, "built"), patch.object(Path, "is_file", return_value=False), patch.object(p, "tag", return_value=ITEM["tag"]), patch.object(p, "api", return_value={"id": 7}), patch.object(p, "run", return_value="[[]]") as run:
+        first = [[{"name": p.asset(ITEM, p.TARGETS[0][0])}]]
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/demo"}), patch.object(p, "built"), patch.object(Path, "is_file", return_value=False), patch.object(p, "tag", return_value=ITEM["tag"]), patch.object(p, "api", return_value={"id": 7}), patch.object(p, "run", return_value=json.dumps(first)) as run:
             with self.assertRaisesRegex(ValueError, "missing asset"):
                 p.publish(ITEM)
         self.assertFalse([call for call in run.call_args_list if call.args[:3] == ("gh", "release", "upload")])
@@ -413,7 +420,7 @@ class Pipeline(unittest.TestCase):
     def test_outputs_carry_every_field_the_workflows_read(self):
         def reads(workflow):
             return set(re.findall(r"\bmatrix\.([a-z_]+)", (Path(__file__).parents[1] / ".github/workflows" / workflow).read_text()))
-        for mode, items, count in (("fixture", (), len(p.TARGETS)), ("dry-run", self.unpublished(), len(p.TARGETS)), ("discover", self.discovered(), len(p.TARGETS) - 1)):
+        for mode, items, count in (("fixture", (), len(p.TARGETS) + 3), ("dry-run", self.unpublished(), len(p.TARGETS)), ("discover", self.discovered(), len(p.TARGETS) - 1)):
             found = self.outputs(mode, items)
             self.assertIs(found["any"], True)
             builds = found["builds"]["include"]
@@ -473,18 +480,20 @@ class Pipeline(unittest.TestCase):
     def test_build_runs_cargo_without_runner_apis(self):
         metadata = json.dumps({"target_directory": "target", "packages": [{"name": "demo", "version": "1.2.3", "targets": [{"name": "demo", "kind": ["bin"]}]}]})
         runner = {name: "secret" for name in p.RUNNER_ENV}
-        with patch.dict(os.environ, {**runner, "PATH": "/bin"}), patch.object(p, "run", side_effect=[metadata, RuntimeError("stop")]) as run, self.assertRaisesRegex(RuntimeError, "stop"):
+        with patch.dict(os.environ, {**runner, "PATH": "/bin"}), patch.object(p, "run", return_value=metadata) as run, patch.object(p, "cargo", side_effect=RuntimeError("stop")) as cargo, self.assertRaisesRegex(RuntimeError, "stop"):
             p.build(ITEM, "x86_64-unknown-linux-gnu")
-        for call in run.call_args_list:
-            self.assertFalse(p.RUNNER_ENV & call.kwargs["env"].keys())
-            self.assertEqual(call.kwargs["env"]["PATH"], "/bin")
+        for env in [call.kwargs["env"] for call in run.call_args_list] + [cargo.call_args.args[2]]:
+            self.assertFalse(p.RUNNER_ENV & env.keys())
+            self.assertEqual(env["PATH"], "/bin")
 
     def test_uploads_and_downloads_cover_every_target(self):
         root = Path(__file__).parents[1]
         build = (root / ".github/workflows/crabx-build.yml").read_text()
         # The upload's name and path, and the job name the publish job finds, follow artifact() and asset().
         self.assertIn("name: ${{ inputs.upload && 'crabx' || 'check' }}-${{ matrix.name }}@${{ matrix.version }}@${{ matrix.target }}\n    strategy", build)
-        self.assertIn("path: archives/${{ matrix.name }}-${{ matrix.target }}-v${{ matrix.version }}.tgz", build)
+        self.assertIn("path: |\n            archives/${{ matrix.name }}-${{ matrix.target }}-v${{ matrix.version }}.tgz\n            archives/${{ matrix.name }}-${{ matrix.target }}-v${{ matrix.version }}.skip.json\n", build)
+        # The dry run tells a skipped build from a built one by this step's conclusion.
+        self.assertIn(f"- name: {p.SKIPPED_STEP}\n        if: steps.build.outputs.skipped == 'true'", build)
         action = (root / ".github/actions/crabx-archives/action.yml").read_text()
         self.assertEqual(re.findall(r"path: \$\{\{ runner.temp \}\}/crabx/(\S+)", action), [t for t, _ in p.TARGETS])
 
@@ -566,7 +575,7 @@ class Pipeline(unittest.TestCase):
                 if members is not None:
                     found[target] = self.zipped(downloads / target / "artifact.zip", members)
             out = Path(tmp, "archives")
-            p.collect(item, found, downloads, out)
+            self.skips = p.collect(item, found, downloads, out)
             return {path.name: path.read_bytes() for path in out.iterdir()}
 
     def test_collect(self):
@@ -606,6 +615,319 @@ class Pipeline(unittest.TestCase):
             Path(tmp, "crabx", target, "extra").write_bytes(b"")
             with self.assertRaisesRegex(ValueError, "one downloaded artifact"):
                 p.collect(item, {target: entry}, Path(tmp, "crabx"), Path(tmp, "archives"))
+
+    PACKAGE = ("app", "path+file:///work/ws/member#app@0.1.0", "/work/ws", "/work/ws/member")
+    STREAMS = json.loads(Path(__file__).with_name("test_streams.json").read_text())["cases"]
+
+    def classify(self, case, stdout=None, stderr=None):
+        recorded = self.STREAMS[case]
+        return p.skipped(recorded["stdout"] if stdout is None else stdout, recorded["stderr"] if stderr is None else stderr, *self.PACKAGE)
+
+    def test_a_crates_own_compile_error_skips_its_target(self):
+        for case, messages in (
+            ("direct", ["app does not support unix"]),
+            # rustc expands the argument first.
+            ("concat", ["app does not support windows"]),
+            # A call inside the crate's own macro_rules!, whichever form the call takes, over several lines.
+            ("own_macro", ["own macro says no"]),
+            ("braces", ["brace form"]),
+            ("multiline", ["multi line"]),
+        ):
+            with self.subTest(case):
+                self.assertEqual(self.classify(case), messages)
+
+    def test_any_other_failure_still_fails_the_build(self):
+        for case in (
+            # Another package's own or macro-borne compile_error! is a dependency failing.
+            "dep_err", "dep_macro",
+            # Malformed calls report as ordinary errors, however rustc words them.
+            "empty", "two_args", "int_arg", "ident_arg", "own_macro_int", "bad_concat", "env_arg", "unknown_macro",
+            # The crate's compile_error! beside another error, in the same or another target.
+            "plus_type_error", "two_bins",
+            "build_script", "linker",
+        ):
+            with self.subTest(case):
+                self.assertIsNone(self.classify(case))
+
+    def test_a_stream_the_classifier_cannot_read_fails_the_build(self):
+        stdout = self.STREAMS["direct"]["stdout"]
+        message, finished = stdout
+        other = json.loads(message)
+        other["package_id"] = "path+file:///work/dep#0.1.0"
+        for case, lines, stderr in (
+            ("truncated", [message], None),
+            ("empty", [], None),
+            ("successful", [message, finished.replace("false", "true")], None),
+            ("two finishes", [message, finished, finished], None),
+            ("not json", [message, "warning: build failed", finished], None),
+            ("not an object", [message, "[]", finished], None),
+            ("no package", [message.replace('"package_id"', '"id"'), finished], None),
+            # Another package's error, or any error only Cargo reports.
+            ("dependency error", [message, json.dumps(other), finished], None),
+            ("build script failed", stdout, "error: failed to run custom build command for `dep v0.1.0`\n"),
+            ("build script", [message.replace('"kind":["bin"]', '"kind":["custom-build"]'), finished], None),
+            ("killed after the error", stdout, "error: could not compile `app` (bin \"app\") due to 1 previous error\n\nCaused by:\n  process didn't exit successfully (signal: 9)\n"),
+            ("crashed rustc", stdout, "error: could not compile `app` (bin \"app\")\n\nCaused by:\n  process didn't exit successfully (signal: 11)\n"),
+            ("another package", stdout, "error: could not compile `dep` (lib) due to 1 previous error\n"),
+            ("resolver", stdout, "error: failed to select a version for `dep`\n"),
+        ):
+            with self.subTest(case):
+                self.assertIsNone(self.classify("direct", lines, stderr))
+        # A build script's warning may mention a cause without being one.
+        self.assertEqual(self.classify("direct", stderr=self.STREAMS["direct"]["stderr"] + "warning: dep@0.1.0: Optional probe failed. Caused by: tool missing\n"), ["app does not support unix"])
+        # Cargo's own accompanying lines, and rustc's summary of the crate, are not failures.
+        summary = json.loads(message)
+        summary["message"].update(message="aborting due to 1 previous error", spans=[])
+        self.assertEqual(self.classify("direct", [message, json.dumps(summary), finished], "error: could not compile `app` (bin \"app\") due to 1 previous error; 2 warnings emitted\nwarning: build failed, waiting for other jobs to finish...\n"), ["app does not support unix"])
+
+    @unittest.skipUnless(shutil.which("cargo"), "needs Cargo")
+    def test_the_classifier_agrees_with_the_compiler_in_use(self):
+        gate = "#[cfg(not(any()))]\n"
+        for case, source, expected in (
+            ("direct", gate + 'compile_error!("no");', ["no"]),
+            ("concat", gate + 'compile_error!(concat!("n", "o"));', ["no"]),
+            ("macro_rules", 'macro_rules! m { ($m:literal) => { compile_error!($m); }; }\n' + gate + 'm!("no");', ["no"]),
+            ("empty", gate + "compile_error!();", None),
+            ("two arguments", gate + 'compile_error!("a", "b");', None),
+            ("not a string", gate + "compile_error!(5);", None),
+            ("unknown macro", gate + "compile_error!(nope!());", None),
+            ("type error too", gate + 'compile_error!("no");\nfn f() -> u8 { "" }', None),
+            # rustc goes on past the call, so the rest of the crate must compile on the ruled-out target.
+            ("ungated platform code", gate + 'compile_error!("no");\nuse std::os::windows::ffi::OsStrExt;', None),
+            ("gated platform code", gate + 'compile_error!("no");\n#[cfg(any())]\nmod platform { pub fn run() { let _: u8 = ""; } }\nfn f() {\n    #[cfg(any())]\n    platform::run();\n}', ["no"]),
+            ("dependency macro", gate + "dep::no!();", None),
+            # A path dependency inside the crate's own directory is still another package.
+            ("nested dependency macro", gate + "dep::no!();", None),
+        ):
+            with self.subTest(case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp, "ws").resolve()
+                (root / "member/src").mkdir(parents=True)
+                nested = case == "nested dependency macro"
+                dep = root / "member/vendor/dep" if nested else root.parent / "dep"
+                (dep / "src").mkdir(parents=True)
+                (root / "Cargo.toml").write_text('[workspace]\nresolver = "2"\nmembers = ["member"]\n')
+                (root / "member/Cargo.toml").write_text(f'[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\ndep = {{ path = "{"vendor/dep" if nested else "../../dep"}" }}\n')
+                (root / "member/src/main.rs").write_text(source + "\nfn main() {}\n")
+                (dep / "Cargo.toml").write_text('[package]\nname = "dep"\nversion = "0.1.0"\nedition = "2021"\n' + ("" if nested else '[workspace]\nresolver = "2"\n'))
+                (dep / "src/lib.rs").write_text('#[macro_export]\nmacro_rules! no { () => { compile_error!("no"); }; }\n')
+                command = ["cargo", "build", "--keep-going", "--color=never", "--message-format=json-diagnostic-rendered-ansi", "--target-dir", str(Path(tmp, "target"))]
+                with contextlib.redirect_stderr(io.StringIO()):
+                    code, stdout, stderr = p.cargo(command, str(root / "member"), os.environ)
+                metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version=1"], cwd=root / "member", text=True))
+                package = metadata["packages"][0]
+                self.assertNotEqual(code, 0)
+                self.assertEqual(p.skipped(stdout, stderr, "app", package["id"], metadata["workspace_root"], Path(package["manifest_path"]).parent), expected)
+
+    def skip_item(self, targets=None):
+        return {**ITEM, "targets": targets or [t for t, _ in p.TARGETS]}
+
+    def test_a_skipping_build_writes_a_record_instead_of_an_archive(self):
+        target = "x86_64-pc-windows-msvc"
+        recorded = self.STREAMS["direct"]
+        package = {"id": self.PACKAGE[1], "name": "demo", "version": "1.2.3", "manifest_path": "/work/ws/member/Cargo.toml", "targets": [{"name": "demo", "kind": ["bin"]}]}
+        metadata = json.dumps({"target_directory": "target", "workspace_root": "/work/ws", "packages": [package]})
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chdir(tmp)
+            try:
+                with patch.object(p, "run", return_value=metadata), patch.object(p, "cargo", return_value=(101, recorded["stdout"], recorded["stderr"].replace("`app`", "`demo`"))), patch.object(p, "skipped", wraps=p.skipped) as skipped:
+                    self.assertTrue(p.build(ITEM, target))
+                self.assertEqual(skipped.call_args.args[3], self.PACKAGE[1])
+                self.assertEqual([path.name for path in Path("archives").iterdir()], [p.skip_asset(ITEM, target)])
+                self.assertEqual(json.loads(Path("archives", p.skip_asset(ITEM, target)).read_text()), {"crate": "demo", "version": "1.2.3", "target": target, "messages": ["app does not support unix"]})
+                # Anything else fails the job, and leaves no record.
+                shutil.rmtree("archives")
+                with patch.object(p, "run", return_value=metadata), patch.object(p, "cargo", return_value=(101, self.STREAMS["linker"]["stdout"], "")), self.assertRaises(subprocess.CalledProcessError):
+                    p.build(ITEM, target)
+                self.assertFalse(any(Path("archives").glob("*")))
+            finally:
+                os.chdir(cwd)
+
+    def test_skip_records_are_bounded_and_single_line(self):
+        record = p.skip_record(ITEM, "x86_64-pc-windows-msvc", ["two\n  lines", "", "x" * 1000] + [f"m{n}" for n in range(20)])
+        self.assertEqual(len(record["messages"]), p.MAX_SKIP_MESSAGES)
+        self.assertEqual(record["messages"][:2], ["two lines", "(no message)"])
+        self.assertEqual(len(record["messages"][2]), p.MAX_SKIP_MESSAGE)
+        self.assertTrue(p.valid_skip(record))
+        # What a build writes always passes the check the publish job makes.
+        for message in ("a\x1b[31mb", "soft\u00adhyphen", "zero\u200bwidth", "\U0001f468\u200d\U0001f469", "no\u00a0break", "\ud800", "tab\tand\r\nnewline", "\u2028"):
+            self.assertTrue(p.valid_skip(p.skip_record(ITEM, "x86_64-pc-windows-msvc", [message])), repr(message))
+        for case, change in (
+            ("extra key", {"extra": 1}), ("newline", {"messages": ["a\nb"]}), ("empty", {"messages": [""]}), ("none", {"messages": []}),
+            ("long", {"messages": ["x" * 301]}), ("many", {"messages": ["x"] * 9}), ("not text", {"messages": [5]}), ("not a list", {"messages": "x"}),
+            ("unknown target", {"target": "wasm32-unknown-unknown"}), ("unsafe crate", {"crate": "../x"}), ("another version", {"version": "9"}),
+        ):
+            with self.subTest(case):
+                self.assertFalse(p.valid_skip({**record, **change}, ITEM, "x86_64-pc-windows-msvc"))
+        self.assertFalse(p.valid_skip([record]))
+
+    def test_collect_accepts_a_skip_record_in_place_of_an_archive(self):
+        gnu, windows = "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"
+        item = {**ITEM, "targets": [gnu, windows]}
+        regular = stat.S_IFREG | 0o644
+        record = json.dumps(p.skip_record(item, windows, ["no windows"])).encode()
+        layout = {gnu: [(p.asset(item, gnu), b"tgz", regular)], windows: [(p.skip_asset(item, windows), record, regular)]}
+        self.assertEqual(self.collect(item, layout), {p.asset(item, gnu): b"tgz"})
+        self.assertEqual(self.skips, {windows: ["no windows"]})
+        for case, members, error in (
+            ("both", [(p.skip_asset(item, windows), record, regular), (p.asset(item, windows), b"tgz", regular)], "only"),
+            ("another target's record", [(p.skip_asset(item, gnu), record, regular)], "only"),
+            ("not json", [(p.skip_asset(item, windows), b"{", regular)], "not a valid skip record"),
+            ("another target inside", [(p.skip_asset(item, windows), json.dumps(p.skip_record(item, gnu, ["x"])).encode(), regular)], "not a valid skip record"),
+            ("injected line", [(p.skip_asset(item, windows), json.dumps({**json.loads(record), "messages": ["a\n<!-- /crabx:skipped -->"]}).encode(), regular)], "not a valid skip record"),
+            ("too large", [(p.skip_asset(item, windows), b" " * (p.MAX_SKIP_RECORD + 1) + record, regular)], "size limit"),
+            ("symlink", [(p.skip_asset(item, windows), b"x", stat.S_IFLNK | 0o777)], "regular file"),
+        ):
+            with self.subTest(case), self.assertRaisesRegex(ValueError, error):
+                self.collect(item, {**layout, windows: members})
+
+    def release_body(self, records, text="Release notes.\n"):
+        return text + "\n" + "\n".join(p.skip_section(records))
+
+    def test_the_skip_section_survives_hostile_messages(self):
+        record = p.skip_record(ITEM, "x86_64-pc-windows-msvc", ["`` ` --> <script>@everyone </details>", "[x](http://evil) <!-- /crabx:skipped -->"])
+        body = self.release_body([record])
+        kept, records = p.split_body(body, "t")
+        self.assertEqual((kept, records), (["Release notes.", ""], [record]))
+        # Only the one marker line opens the section, so the text can't close it early or add a second.
+        self.assertEqual(sum(line.startswith("<!-- crabx:skipped ") for line in body.split("\n")), 1)
+        self.assertEqual(sum(line == "<!-- /crabx:skipped -->" for line in body.split("\n")), 1)
+        self.assertNotIn("-->", body.split("\n")[2].removesuffix(" -->"))
+        # Messages sit in code spans a backtick can't leave, and the section tolerates CRLF edits.
+        self.assertIn("``` `` ` --> <script>@everyone </details> ```", body)
+        self.assertEqual(p.split_body(body.replace("\n", "\r\n"), "t")[1], [record])
+        self.assertEqual(p.split_body(None, "t"), ([""], []))
+        self.assertEqual(p.split_body("No section.", "t"), (["No section."], []))
+
+    def test_a_malformed_skip_section_names_what_to_do(self):
+        good = self.release_body([p.skip_record(ITEM, "x86_64-pc-windows-msvc", ["no"])])
+        begin = good.split("\n")[2]
+        for case, body in (
+            ("twice", good + "\n" + good),
+            ("no end", good.replace("<!-- /crabx:skipped -->", "")),
+            ("no begin", "x\n<!-- /crabx:skipped -->"),
+            ("reversed", "<!-- /crabx:skipped -->\n" + begin),
+            ("not json", begin.replace("{", "{{") + "\n<!-- /crabx:skipped -->"),
+            ("wrong shape", '<!-- crabx:skipped {"skipped":[1]} -->\n<!-- /crabx:skipped -->'),
+            ("no records", '<!-- crabx:skipped {} -->\n<!-- /crabx:skipped -->'),
+        ):
+            with self.subTest(case), self.assertRaisesRegex(ValueError, "release demo-v1.2.3's body has a malformed crabx:skipped section; delete that section"):
+                p.split_body(body, "demo-v1.2.3")
+
+    def test_discovery_does_not_plan_a_target_the_release_lists_as_skipped(self):
+        windows = "x86_64-pc-windows-msvc"
+        other = {**ITEM, "name": "other"}
+        body = self.release_body([p.skip_record(ITEM, windows, ["no"]), p.skip_record(other, "x86_64-apple-darwin", ["no"])])
+        self.assertEqual(p.skipped_targets({"body": body}, ITEM), {windows})
+        self.assertEqual(p.skipped_targets({"body": body}, {**ITEM, "version": "1.2.4"}), set())
+        self.assertEqual(p.skipped_targets(None, ITEM), set())
+        # The next version of the crate has its own release, whose targets are all planned.
+        self.assertEqual(p.skipped_targets({"body": None}, ITEM), set())
+
+    def publishing(self, item, assets, body, archives, skips, latest=False, reread=None):
+        """Run publish() in a directory of this run's archives, and return the uploads and the PATCH body, if any."""
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chdir(tmp)
+            try:
+                Path("archives").mkdir()
+                for target in archives:
+                    Path("archives", p.asset(item, target)).write_bytes(b"tgz")
+                Path("skipped.json").write_text(json.dumps(skips))
+                calls = []
+                def api(path, **kwargs):
+                    calls.append((path, kwargs))
+                    if path == "releases/latest":
+                        return {"id": 7 if latest else 99}
+                    # The release as read at publishing, and as read again after the uploads.
+                    if path.startswith("releases/tags/") or path == "releases/7":
+                        return {"id": 7, "body": reread if path == "releases/7" and reread is not None else body}
+                    return {"id": 7, "body": None}
+                listing = [[{"name": p.asset(item, t)} for t in assets]]
+                with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/demo"}), patch.object(p, "tag", return_value=item["tag"]), patch.object(p, "api", side_effect=api), patch.object(p, "run", return_value=json.dumps(listing)) as run:
+                    p.publish(item)
+                uploads = [Path(call.args[4]).name for call in run.call_args_list if call.args[:3] == ("gh", "release", "upload")]
+                patched = [kwargs["data"]["body"] for path, kwargs in calls if kwargs.get("method") == "PATCH"]
+                return uploads, patched, calls
+            finally:
+                os.chdir(cwd)
+
+    def test_publish_lists_skipped_targets_without_touching_the_rest(self):
+        all_targets = [t for t, _ in p.TARGETS]
+        windows = [t for t in all_targets if "windows" in t]
+        others = [t for t in all_targets if t not in windows]
+        other = {**ITEM, "name": "other"}
+        theirs = p.skip_record(other, "x86_64-apple-darwin", ["theirs"])
+        body = self.release_body([theirs], "Hand-written notes.\n")
+        item = self.skip_item(others + windows)
+        uploads, patched, calls = self.publishing(item, [], body, others, {t: ["no windows"] for t in windows})
+        self.assertEqual(sorted(uploads), sorted(p.asset(item, t) for t in others))
+        # Backfilling an old release's body neither makes it the latest, nor demotes the latest.
+        self.assertEqual([kwargs["data"]["make_latest"] for _, kwargs in calls if kwargs.get("method") == "PATCH"], ["false"])
+        *_, calls = self.publishing(item, [], body, others, {t: ["no windows"] for t in windows}, latest=True)
+        self.assertEqual([kwargs["data"]["make_latest"] for _, kwargs in calls if kwargs.get("method") == "PATCH"], ["true"])
+        kept, records = p.split_body(patched[0], "t")
+        self.assertEqual(kept, ["Hand-written notes.", ""])
+        self.assertEqual(records, [theirs] + [p.skip_record(item, t, ["no windows"]) for t in windows])
+        # Rerunning with the same records changes nothing, as with a skip-only backfill of what already has archives.
+        uploads, patched, _ = self.publishing(self.skip_item(windows), others, patched[0], [], {t: ["no windows"] for t in windows})
+        self.assertEqual((uploads, patched), ([], []))
+        # A later archive for a skipped target replaces its record, and the other crates' stay.
+        uploads, patched, _ = self.publishing(self.skip_item(windows[:1]), others, patched_body := self.release_body([theirs] + [p.skip_record(item, t, ["no windows"]) for t in windows]), windows[:1], {})
+        self.assertEqual(uploads, [p.asset(item, windows[0])])
+        self.assertEqual(p.split_body(patched[0], "t")[1], [theirs, p.skip_record(item, windows[1], ["no windows"])])
+        self.assertIsNotNone(patched_body)
+
+    def test_publish_keeps_notes_edited_during_the_uploads_and_checks_the_body_first(self):
+        windows = [t for t, _ in p.TARGETS if "windows" in t]
+        others = [t for t, _ in p.TARGETS if t not in windows]
+        item = self.skip_item(others + windows)
+        _, patched, _ = self.publishing(item, [], "Old notes.", others, {t: ["no"] for t in windows}, reread="Old notes.\n\nEdited while uploading.")
+        self.assertIn("Edited while uploading.", patched[0])
+        self.assertEqual(len(p.split_body(patched[0], "t")[1]), 2)
+        # A body the records can't fit in fails before any archive uploads or release is created.
+        calls = []
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/demo"}), patch.object(p, "tag", return_value=item["tag"]), patch.object(p, "read_skipped", return_value={t: ["no"] for t in windows}), patch.object(p, "built"), patch.object(Path, "is_file", autospec=True, side_effect=lambda path: "windows" not in path.name), patch.object(p, "api", return_value={"id": 7, "body": "x" * p.MAX_BODY}), patch.object(p, "run", side_effect=lambda *a, **k: calls.append(a) or "[[]]"), self.assertRaisesRegex(ValueError, "would pass"):
+            p.publish(item)
+        self.assertFalse([call for call in calls if call[:3] == ("gh", "release", "upload")])
+
+    def test_a_skip_only_backfill_uploads_and_attests_nothing_but_a_crate_with_no_archive_fails(self):
+        all_targets = [t for t, _ in p.TARGETS]
+        musl = [t for t in all_targets if "musl" in t]
+        item = self.skip_item(musl)
+        uploads, patched, calls = self.publishing(item, [t for t in all_targets if t not in musl], None, [], {t: ["no musl"] for t in musl})
+        self.assertEqual(uploads, [])
+        self.assertEqual(len(p.split_body(patched[0], "t")[1]), 2)
+        # Another crate's assets in a shared tag don't count as this crate's archive.
+        other = {**ITEM, "name": "other"}
+        with self.assertRaisesRegex(ValueError, r"demo@1\.2\.3: no target has an archive"):
+            self.publishing(self.skip_item(), [p.asset(other, t) for t in all_targets], None, [], {t: ["no"] for t in all_targets})
+        # Nothing was created or patched before the failure.
+        calls = []
+        with patch.object(p, "api", side_effect=lambda *a, **k: calls.append(a) or None):
+            with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/demo"}), patch.object(p, "tag", return_value=ITEM["tag"]), patch.object(p, "read_skipped", return_value={t: ["no"] for t in all_targets}), self.assertRaisesRegex(ValueError, "no target has an archive"):
+                p.publish(self.skip_item())
+        self.assertEqual(len(calls), 1)
+
+    def test_a_dry_run_needs_an_archive_for_each_crate(self):
+        all_targets = [t for t, _ in p.TARGETS]
+        other = {**ITEM, "name": "other"}
+        def job(item, target, skipped):
+            steps = [{"name": "Build every binary and archive", "conclusion": "success"}, {"name": p.SKIPPED_STEP, "conclusion": "success" if skipped else "skipped"}]
+            return {"name": "check / build / " + p.artifact(item, target, "check"), "run_attempt": 1, "status": "completed", "conclusion": "success", "steps": steps}
+        def verify(items, jobs):
+            with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/demo", "GITHUB_RUN_ID": "9"}), patch.object(p, "run", return_value=json.dumps([{"jobs": jobs}])):
+                p.verify(items)
+        jobs = [job(ITEM, t, "musl" in t) for t in all_targets] + [job(other, t, True) for t in all_targets]
+        # One crate with some targets skipped passes, and another with every target skipped fails.
+        verify([ITEM], jobs)
+        with self.assertRaisesRegex(ValueError, r"other@1\.2\.3: its compile_error! rules out every target"):
+            verify([ITEM, other], jobs)
+        with self.assertRaisesRegex(ValueError, "did not succeed"):
+            verify([ITEM], jobs[1:])
+        # The workflow passes the plan's `releases` output, a matrix.
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/demo", "GITHUB_RUN_ID": "9", "RELEASES": json.dumps({"include": [ITEM]})}), patch.object(p.sys, "argv", ["pipeline.py", "verify"]), patch.object(p, "run", return_value=json.dumps([{"jobs": jobs}])):
+            p.main()
 
     def test_a_backfill_past_the_matrix_limit_fails(self):
         items = [{**ITEM, "version": f"1.0.{n}"} for n in range(256 // len(p.TARGETS) + 1)]

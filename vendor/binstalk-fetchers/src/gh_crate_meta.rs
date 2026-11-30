@@ -58,34 +58,20 @@ pub(crate) fn target_arch_aliases(target_arch: &str) -> &'static [&'static str] 
 	}
 }
 
-/// All URLs `pkg_url` may render to for this target, with the archive suffix
-/// and the `{ target-arch }` alias each was rendered with.
-fn candidate_urls(
-	data: &Data,
-	target: &str,
-	target_related_info: &dyn leon::Values,
+/// All candidates a template may render for this target.
+fn candidate_urls<'a>(
+	data: &'a Data,
+	target: &'a TargetDataErased,
 	pkg_fmt: PkgFmt,
-	pkg_url: &Template<'_>,
-	repo: Option<&str>,
-	subcrate: Option<&str>,
-) -> Vec<(Url, Option<&'static str>, Option<&'static str>)> {
-	let render_url = |ext, target_arch| {
-		let mut ctx = Context::from_data_with_repo(data, target, target_related_info, ext, repo, subcrate);
-		ctx.target_arch = target_arch;
-		match ctx.render_url_with(pkg_url) {
-			Ok(url) => Some((url, ext, target_arch)),
-			Err(err) => {
-				warn!("Failed to render url for {ctx:#?}: {err}");
-				None
-			}
-		}
-	};
-
+	pkg_url: &'a Template<'_>,
+	repo: Option<&'a str>,
+	subcrate: Option<&'a str>,
+) -> impl Iterator<Item = Result<Candidate, FetchError>> + 'a {
 	// `None` renders the architecture's own name, which is tried first.
 	let target_arches = iter::once(None).chain(
 		pkg_url
 			.has_key("target-arch")
-			.then(|| target_related_info.get_value("target-arch"))
+			.then(|| target.target_related_info.get_value("target-arch"))
 			.flatten()
 			.map(|target_arch| target_arch_aliases(&target_arch))
 			.unwrap_or_default()
@@ -96,15 +82,31 @@ fn candidate_urls(
 
 	let exts = if pkg_url.has_any_of_keys(&["format", "archive-format", "archive-suffix"]) {
 		// build up list of potential URLs
-		Either::Left(pkg_fmt.extensions(target.contains("windows")).iter().copied().map(Some))
+		Either::Left(
+			pkg_fmt
+				.extensions(target.target.contains("windows"))
+				.iter()
+				.copied()
+				.map(Some),
+		)
 	} else {
 		Either::Right(iter::once(None))
 	};
 
+	let per_bin = pkg_url.has_key("bin");
 	target_arches
 		.cartesian_product(exts)
-		.filter_map(|(target_arch, ext)| render_url(ext, target_arch))
-		.collect()
+		.filter_map(move |(target_arch, ext)| {
+			let mut ctx =
+				Context::from_data_with_repo(data, &target.target, &target.target_related_info, ext, repo, subcrate);
+			ctx.target_arch = target_arch;
+			match ctx.render_pkg_url(pkg_url) {
+				// crabx installs a single archive, so only validate per-binary URLs.
+				Ok(_) if per_bin => None,
+				Ok(url) => Some(Ok(Candidate::new(url, pkg_fmt, ext, target_arch))),
+				Err(err) => Some(Err(err)),
+			}
+		})
 }
 
 #[async_trait::async_trait]
@@ -131,13 +133,15 @@ impl super::Fetcher for GhCrateMeta {
 		tokio::spawn(async move {
 			let info = self.data.get_repo_info(&self.client).await?;
 
-			let repo = info.map(|info| &info.repo);
+			let repo = info.map(|info| info.repo.as_str().trim_end_matches('/'));
 			let subcrate = info.and_then(|info| info.subcrate.as_deref());
+			let invalid_pkg_url = |err| FetchError::InvalidPkgUrl(Box::new(err));
 
 			let mut pkg_fmt = self.target_data.meta.pkg_fmt;
 
+			let explicit = self.target_data.meta.pkg_url.is_some();
 			let pkg_urls = if let Some(pkg_url) = self.target_data.meta.pkg_url.as_deref() {
-				let template = Template::parse(pkg_url)?;
+				let template = Template::parse(pkg_url).map_err(|err| invalid_pkg_url(err.into()))?;
 
 				if pkg_fmt.is_none() && !template.has_any_of_keys(&["format", "archive-format", "archive-suffix"]) {
 					// The crate does not specify the pkg-fmt, yet its pkg-url
@@ -154,6 +158,16 @@ impl super::Fetcher for GhCrateMeta {
 					let target = &self.target_data.target;
 
 					if pkg_fmt.is_none() {
+						// No format placeholder needs a guessed format in order to render.
+						let ctx = Context::from_data_with_repo(
+							&self.data,
+							target,
+							&self.target_data.target_related_info,
+							None,
+							repo,
+							subcrate,
+						);
+						ctx.render_pkg_url(&template).map_err(invalid_pkg_url)?;
 						return Err(InvalidPkgFmtError {
 							crate_name: crate_name.clone(),
 							version: version.clone(),
@@ -211,9 +225,6 @@ impl super::Fetcher for GhCrateMeta {
 				return Ok(false);
 			};
 
-			// Convert Option<Url> to Option<String> to reduce size of future.
-			let repo = repo.map(|u| u.as_str().trim_end_matches('/'));
-
 			let pkg_fmts = if let Some(pkg_fmt) = pkg_fmt {
 				Either::Left(iter::once(pkg_fmt))
 			} else {
@@ -223,19 +234,16 @@ impl super::Fetcher for GhCrateMeta {
 			let mut candidates = Vec::new();
 			for pkg_url in pkg_urls {
 				for pkg_fmt in pkg_fmts.clone() {
-					candidates.extend(
-						candidate_urls(
-							&self.data,
-							&self.target_data.target,
-							&self.target_data.target_related_info,
-							pkg_fmt,
-							&pkg_url,
-							repo,
-							subcrate,
-						)
-						.into_iter()
-						.map(|(url, suffix, arch)| Candidate::new(url, pkg_fmt, suffix, arch)),
-					);
+					for candidate in candidate_urls(&self.data, &self.target_data, pkg_fmt, &pkg_url, repo, subcrate) {
+						match candidate {
+							Ok(candidate) => candidates.push(candidate),
+							Err(err) if explicit => return Err(invalid_pkg_url(err)),
+							Err(err) => warn!(
+								"Failed to render default pkg-url for {}@{} on {}: {err}",
+								self.data.name, self.data.version, self.target_data.target
+							),
+						}
+					}
 				}
 			}
 			let probe = Probe::new(self.clone(), candidates, repo, subcrate);
@@ -420,6 +428,9 @@ struct Context<'c> {
 	/// Url of the file being downloaded (only for signing.file)
 	url: Option<&'c Url>,
 
+	/// Supply a dummy `bin` only while validating package URLs.
+	validate_pkg_url: bool,
+
 	/// Replaces `target-arch` from `target_related_info`.
 	target_arch: Option<&'c str>,
 
@@ -462,6 +473,8 @@ impl leon::Values for Context<'_> {
 
 			"url" => self.url.map(|url| Cow::Borrowed(url.as_str())),
 
+			"bin" if self.validate_pkg_url => Some(Cow::Borrowed("binary")),
+
 			"target-arch" if self.target_arch.is_some() => self.target_arch.map(Cow::Borrowed),
 
 			key => self.target_related_info.get_value(key),
@@ -500,6 +513,7 @@ impl<'c> Context<'c> {
 			binary_ext: if target.contains("windows") { ".exe" } else { "" },
 			subcrate,
 			url: None,
+			validate_pkg_url: false,
 			target_arch: None,
 
 			target_related_info,
@@ -509,6 +523,11 @@ impl<'c> Context<'c> {
 	fn with_url(&mut self, url: &'c Url) -> &mut Self {
 		self.url = Some(url);
 		self
+	}
+
+	fn render_pkg_url(mut self, template: &Template<'_>) -> Result<Url, FetchError> {
+		self.validate_pkg_url = true;
+		self.render_url_with(template)
 	}
 
 	fn render_url_with(&self, template: &Template<'_>) -> Result<Url, FetchError> {

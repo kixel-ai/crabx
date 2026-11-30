@@ -5,6 +5,8 @@ Linux, musl Linux, macOS, and Windows. Linux uses cargo-zigbuild: GNU builds lin
 glibc 2.28, and musl builds link statically, so they run on any Linux, including
 Alpine and older glibc; a musl binary naming a program interpreter fails its build.
 Musl archives start with `pipeline-v1.1.0`; earlier pins build only the other six targets.
+A crate can rule a target out, as [below](#targets-a-crate-rules-out); that starts with the
+first pipeline release that holds it.
 On glibc hosts, crabx and binstall pick the GNU build first. Each archive
 contains every binary, under binstall's default directory and filename. Builds
 use all crate features so binaries with required features are included; mutually
@@ -59,7 +61,8 @@ before publishing. `crabx-dry-run.yml` plans each tracked binary crate whose man
 names the repository, at the calling commit and its manifest version, and builds it on
 every target as the pipeline will once it is published. It uploads, attests, tags, and
 releases nothing, so it needs only `contents: read` and runs from any branch or event;
-it fails when no crate qualifies. Gate publishing on it, pinned to the `pipeline-v1.1.0`
+it fails when no crate qualifies, or when a crate has no archive to publish because it
+rules out every target. Gate publishing on it, pinned to the `pipeline-v1.1.0`
 commit or later, the first to hold it:
 
 ```yaml
@@ -74,6 +77,55 @@ jobs:
 crabx's own `release.yml` gates its crates.io publish this way, in the same run as its
 pipeline caller; the dry run's build jobs take other names and upload nothing, so they
 never collide with the release's.
+
+## Targets a crate rules out
+
+A crate that doesn't support a target says so in its own source with a target-gated
+`compile_error!`, and needs no pipeline config. rustc goes on past the call, so everything
+the target lacks must be gated out too, or its errors fail the build instead:
+
+```rust
+#[cfg(windows)]
+compile_error!("my-tool uses Unix-only APIs and does not support Windows");
+
+#[cfg(unix)]
+mod unix; // the code that uses `std::os::unix`
+
+fn main() {
+    #[cfg(unix)]
+    unix::run();
+}
+```
+
+The pipeline skips a target only when its build fails on that crate's `compile_error!`
+alone. The log of that build job says so, and the release body lists each skipped target
+with its messages, in a section the pipeline owns (`<!-- crabx:skipped ... -->`; edit
+nothing inside it, and delete the whole section if it ever becomes malformed). The other
+targets publish as usual. A user on a skipped target with no other usable archive compiles the
+crate from crates.io (unless crabx is told to require an attestation), and sees the crate's own
+message. A skip counts for that version only: the next version has its
+own release, so it builds every target again unless it still rules them out.
+
+What counts, from the build's `--message-format=json` stream:
+
+- Every error is a `compile_error!` call of the crate's own package, in a file under its
+  directory, with a message the call supplied. A call inside the crate's own `macro_rules!`
+  counts, and so does `compile_error!(concat!(...))`. A call that expands from a dependency's
+  macro or `#[derive]` (including a path dependency nested in the crate's directory, or
+  `cfg_if!`), a dependency's own `compile_error!`, and one in `build.rs`, don't: use a bare
+  `#[cfg]` on the call instead.
+- Builds use all features, so a feature-gated `compile_error!` that fires under all features
+  counts too, as a skip of that target.
+- A malformed call is an ordinary error: `compile_error!()`, two arguments, or an argument
+  that isn't a string. So is a `compile_error!` whose message is rustc's own "takes 1
+  argument".
+- No other failure shows in Cargo's output: not a type error, a failed build script, a
+  linker error, a resolver error, or a crashed compiler. It can be in another target of the
+  same package, since the build reports every failing target.
+
+Anything else, including anything the pipeline can't classify, fails the build and holds back
+the crate's release. A crate whose `compile_error!` rules out every target fails its release
+and its dry run, naming the crate.
 
 Each run discovers tracked crate manifests, looks up crates.io versions published
 since the caller workflow was added, and fills missing target archives. Yanked
@@ -95,14 +147,17 @@ No release is made latest merely because it was backfilled.
 
 Build jobs have read-only tokens and no OIDC permission, and Cargo runs without
 the runner's artifact, cache, and step-output variables. Each build job uploads
-only its target's archive, under a name it cannot overwrite. Linux build tools
+only its target's archive, or the record of its skip in the archive's place, under a name it
+cannot overwrite. Linux build tools
 install only from hash-pinned wheels in `requirements.txt`. Only the publishing
 job attests and writes releases; it never runs crate code. It reads the run's
 unfiltered artifact and job lists and takes a target's archive only when exactly
 one artifact holds that target's name and the latest attempt of its build job
 succeeded. It downloads each artifact ZIP unextracted, checks its SHA-256 against
 the artifact's digest, and stages the archive only when the ZIP holds that single
-regular file. Re-running failed jobs reuses earlier attempts' archives, while
+regular file, or accepts a skip only when it holds one small, valid record for that crate,
+version, and target. A forged record only withholds its target's archive; its bounded,
+single-line messages reach the release body inside code spans. Re-running failed jobs reuses earlier attempts' archives, while
 re-running a build that already uploaded holds back its crate until a fresh run.
 Artifacts are scoped to the whole run, not to a job, so a build that subverts its
 runner could replace another target's artifact in the same run; every crate of a
@@ -120,11 +175,14 @@ versions published during that pause. A backfill exceeding GitHub's 256 matrix
 jobs fails explicitly.
 
 `.github/workflows/crabx-test.yml`, dispatched manually, builds the two-binary fixture
-on all eight targets, runs the publishing job's artifact checks on them, and attests the
+on all eight targets, plus a second fixture that rules out musl and Windows with its own
+`compile_error!` while it builds on glibc Linux, so cargo-zigbuild's and Cargo's real skips
+run. It runs the publishing job's artifact checks on them, and attests the
 archives without creating tags or releases, bypassing crates.io discovery. It also runs
 `crabx-dry-run.yml` on crabx's own checkout. Local tests
 exercise discovery, archiving, and publishing with recorded API and Cargo
-responses; the fixture workflow builds the real archives on all eight targets.
+responses, classify recorded Cargo streams, and check that classification against the
+installed compiler; the fixture workflow builds the real archives on all eight targets.
 Before tagging a pipeline release, dispatch it on the commit to tag and check each
 archive with `gh attestation verify <archive> -R kixel-ai/crabx --signer-workflow
 kixel-ai/crabx/.github/workflows/crabx.yml`. Then point `src/binaries.yml`,

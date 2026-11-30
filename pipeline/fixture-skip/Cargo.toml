@@ -1,0 +1,9 @@
+[package]
+name = "crabx-pipeline-fixture-skip"
+version = "0.0.0"
+edition = "2021"
+publish = false
+# Every archive carries notices, which need a license.
+license = "GPL-3.0-only"
+
+[workspace]
