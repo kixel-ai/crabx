@@ -129,7 +129,8 @@ pub struct Unpinned {
 /// The release an unpinned run executes: the newest installed one `age` allows at `now` by the cached
 /// index, else the newest one it allows, installed first. Only a cache without an index fetches it.
 pub fn unpinned(cache: &Cache, name: &str, args: &Args, age: MinimumAge, now: SystemTime) -> Result<Unpinned> {
-	report_refresh(cache, name, args.require_attestation)?;
+	report_refresh(cache, name, policy(args)?)?;
+	let usable = |record: &Record| install::usable(cache, record, args);
 	let index = match Index::load(cache)? {
 		Some(index) => index,
 		// Nothing cached says which release is old enough and not yanked.
@@ -154,8 +155,8 @@ pub fn unpinned(cache: &Cache, name: &str, args: &Args, age: MinimumAge, now: Sy
 					));
 				}
 			};
-			// An older attested release beats a newer one the ratchet refuses.
-			if cache.ratchet.eligible(&record, args.require_attestation)? {
+			// An older attested or prebuilt release beats a newer one the policy refuses.
+			if usable(&record)? {
 				break Ok((record, choice.newest));
 			}
 			installed.remove(&record.version);
@@ -164,9 +165,7 @@ pub fn unpinned(cache: &Cache, name: &str, args: &Args, age: MinimumAge, now: Sy
 	Ok(match chosen {
 		Ok((record, newest)) => Unpinned {
 			// A refused release is downloaded again in the background, in case it has been attested since.
-			refresh: index.due(now)
-				|| newest.as_ref() != Some(&record.version)
-				|| !cache.ratchet.eligible(&record, args.require_attestation)?,
+			refresh: index.due(now) || newest.as_ref() != Some(&record.version) || !usable(&record)?,
 			record: Ok(record),
 		},
 		// A stale index may be why nothing runs, so a due check still starts for the next run.
@@ -183,8 +182,8 @@ pub async fn refresh(cache: &Cache, name: &str, args: &Args, age: MinimumAge) ->
 	let Some(_lock) = cache.try_refresh_lock()? else {
 		return Ok(());
 	};
-	let strict = args.require_attestation;
-	let previous = Failure::load(cache, strict)?;
+	let policy = policy(args)?;
+	let previous = Failure::load(cache, policy)?;
 	let now = SystemTime::now();
 	if previous.as_ref().is_some_and(|failure| now < failure.retry_at) {
 		return Ok(());
@@ -220,7 +219,7 @@ pub async fn refresh(cache: &Cache, name: &str, args: &Args, age: MinimumAge) ->
 	.await;
 	Failure::save(
 		cache,
-		strict,
+		policy,
 		Failure::next(previous, result.as_ref().err(), pending, SystemTime::now()).as_ref(),
 	)?;
 	result
@@ -240,16 +239,17 @@ struct Failure {
 }
 
 impl Failure {
-	/// Kept apart per attestation policy, since a strict refresh fails where a default one need not.
-	fn path(cache: &Cache, strict: bool) -> PathBuf {
-		cache.root.join(match strict {
-			false => "failure.json",
-			true => "failure-require-attestation.json",
+	/// Kept apart per policy, since a strict refresh fails where a default one need not.
+	fn path(cache: &Cache, policy: Policy) -> PathBuf {
+		cache.root.join(match policy {
+			Policy::Default => "failure.json",
+			Policy::RequireAttestation => "failure-require-attestation.json",
+			Policy::NoBuild => "failure-no-build.json",
 		})
 	}
 
-	fn load(cache: &Cache, strict: bool) -> Result<Option<Self>> {
-		let path = Self::path(cache, strict);
+	fn load(cache: &Cache, policy: Policy) -> Result<Option<Self>> {
+		let path = Self::path(cache, policy);
 		let file = match File::open(&path) {
 			Ok(file) => file,
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -258,8 +258,8 @@ impl Failure {
 		serde_json::from_reader(file).with_context(|| format!("corrupt refresh state {}", path.display()))
 	}
 
-	fn save(cache: &Cache, strict: bool, failure: Option<&Self>) -> Result<()> {
-		let path = Self::path(cache, strict);
+	fn save(cache: &Cache, policy: Policy, failure: Option<&Self>) -> Result<()> {
+		let path = Self::path(cache, policy);
 		match failure {
 			Some(failure) => cache::atomic(&path, &serde_json::to_vec(failure)?),
 			None => match fs::remove_file(&path) {
@@ -292,6 +292,25 @@ impl Failure {
 	}
 }
 
+/// Which releases a refresh may end with, so each policy reports only its own refresh's failure.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Policy {
+	Default,
+	RequireAttestation,
+	/// Refuses only compiling, which --require-attestation refuses too.
+	NoBuild,
+}
+
+pub fn policy(args: &Args) -> Result<Policy> {
+	Ok(if args.require_attestation {
+		Policy::RequireAttestation
+	} else if args.no_build()?.is_some() {
+		Policy::NoBuild
+	} else {
+		Policy::Default
+	})
+}
+
 /// The detached refresh's command, carrying the policy this run applied.
 fn refresh_command(spec: &Spec, args: &Args, age: MinimumAge, caller: &cargo::Caller) -> Result<Command> {
 	let mut command = Command::new(std::env::current_exe()?);
@@ -317,6 +336,10 @@ fn refresh_command(spec: &Spec, args: &Args, age: MinimumAge, caller: &cargo::Ca
 	}
 	if args.require_attestation {
 		command.arg("--require-attestation");
+	}
+	// Carried as the flag, whether the flag or CRABX_NO_BUILD set it.
+	if args.no_build()?.is_some() {
+		command.arg("--no-build");
 	}
 	command.arg(&spec.name);
 	Ok(command)
@@ -360,14 +383,14 @@ pub fn spawn_refresh(spec: &Spec, args: &Args, age: MinimumAge) -> Result<()> {
 }
 
 /// Report, once, a release the last background update compiled and any error it hit.
-pub fn report_refresh(cache: &Cache, name: &str, strict: bool) -> Result<()> {
+pub fn report_refresh(cache: &Cache, name: &str, policy: Policy) -> Result<()> {
 	if let Some(version) = take_compiled(cache)? {
 		eprintln!(
 			"crabx: the last background update compiled {name}@{version} with cargo install, since it has no usable prebuilt release for {}",
 			env!("TARGET")
 		);
 	}
-	if let Some(error) = take_refresh_error(cache, strict)? {
+	if let Some(error) = take_refresh_error(cache, policy)? {
 		eprintln!("crabx: the last background update failed: {error}");
 	}
 	Ok(())
@@ -395,18 +418,18 @@ fn take_compiled(cache: &Cache) -> Result<Option<String>> {
 	Ok(Some(version))
 }
 
-fn take_refresh_error(cache: &Cache, strict: bool) -> Result<Option<String>> {
+fn take_refresh_error(cache: &Cache, policy: Policy) -> Result<Option<String>> {
 	if !cache.root.try_exists()? {
 		return Ok(None);
 	}
 	let Some(_lock) = cache.try_refresh_lock()? else {
 		return Ok(None);
 	};
-	let Some(mut failure) = Failure::load(cache, strict)?.filter(|failure| !failure.reported) else {
+	let Some(mut failure) = Failure::load(cache, policy)?.filter(|failure| !failure.reported) else {
 		return Ok(None);
 	};
 	failure.reported = true;
-	Failure::save(cache, strict, Some(&failure))?;
+	Failure::save(cache, policy, Some(&failure))?;
 	Ok(Some(failure.message))
 }
 
@@ -631,6 +654,49 @@ pub mod tests {
 			args(&["--allow-quickinstall"]),
 			["--minimum-release-age", "1h", "--allow-quickinstall", "fixture"]
 		);
+		assert_eq!(
+			args(&["--no-build"]),
+			["--minimum-release-age", "1h", "--no-build", "fixture"]
+		);
+	}
+
+	#[test]
+	fn no_build_runs_an_older_prebuilt_release_over_a_compiled_one_and_refreshes() {
+		use clap::Parser;
+		let temp = tempfile::tempdir().unwrap();
+		let cache = Cache::at(temp.path().to_owned());
+		for (version, source) in [("1.0.0", "fixture"), ("2.0.0", cache::FALLBACK)] {
+			let entry = cache.version(&Version::parse(version).unwrap());
+			fs::create_dir_all(entry.join("bin")).unwrap();
+			fs::write(entry.join("bin/tool"), "fixture").unwrap();
+			let record = serde_json::json!({ "version": version, "bins": ["tool"], "source": source });
+			fs::write(entry.join("record.json"), record.to_string()).unwrap();
+		}
+		let checked = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+		let day = Duration::from_secs(24 * 3600);
+		fs::write(
+			cache.root.join("index.json"),
+			serde_json::to_vec(&serde_json::json!({
+				"etag": null,
+				"checked": checked,
+				"releases": [
+					{ "version": "2.0.0", "published": checked - day * 2 },
+					{ "version": "1.0.0", "published": checked - day * 3 },
+				],
+			}))
+			.unwrap(),
+		)
+		.unwrap();
+		let run = |args: &[&str]| {
+			let args = Args::parse_from(["crabx"].iter().chain(args).chain(&["fixture"]));
+			let run = unpinned(&cache, "fixture", &args, "24h".parse().unwrap(), checked).unwrap();
+			(run.record.unwrap().version.to_string(), run.refresh)
+		};
+		if std::env::var_os("CRABX_NO_BUILD").is_none() {
+			assert_eq!(run(&[]), ("2.0.0".into(), false));
+		}
+		// The refresh downloads 2.0.0 again, in case a prebuilt binary has been published since.
+		assert_eq!(run(&["--no-build"]), ("1.0.0".into(), true));
 	}
 
 	#[test]
@@ -641,23 +707,34 @@ pub mod tests {
 		let error = anyhow::anyhow!("no release for host");
 		let failure = Failure::next(None, Some(&error), None, now).unwrap();
 		assert_eq!(failure.retry_at, now + Duration::from_secs(30));
-		Failure::save(&cache, false, Some(&failure)).unwrap();
-		// A strict caller never sees, or claims, a default refresh's failure.
-		assert!(take_refresh_error(&cache, true).unwrap().is_none());
+		Failure::save(&cache, Policy::Default, Some(&failure)).unwrap();
+		// A strict or --no-build caller never sees, or claims, a default refresh's failure.
+		assert!(
+			take_refresh_error(&cache, Policy::RequireAttestation)
+				.unwrap()
+				.is_none()
+		);
+		assert!(take_refresh_error(&cache, Policy::NoBuild).unwrap().is_none());
 		let lock = cache.try_refresh_lock().unwrap().unwrap();
-		assert!(take_refresh_error(&cache, false).unwrap().is_none());
+		assert!(take_refresh_error(&cache, Policy::Default).unwrap().is_none());
 		drop(lock);
 		assert_eq!(
-			take_refresh_error(&cache, false).unwrap().as_deref(),
+			take_refresh_error(&cache, Policy::Default).unwrap().as_deref(),
 			Some("no release for host")
 		);
-		assert!(take_refresh_error(&cache, false).unwrap().is_none());
+		assert!(take_refresh_error(&cache, Policy::Default).unwrap().is_none());
 		// A repeat keeps its report and doubles its delay.
 		let later = now + Duration::from_secs(30);
-		let failure = Failure::next(Failure::load(&cache, false).unwrap(), Some(&error), None, later).unwrap();
+		let failure = Failure::next(
+			Failure::load(&cache, Policy::Default).unwrap(),
+			Some(&error),
+			None,
+			later,
+		)
+		.unwrap();
 		assert_eq!(failure.retry_at, later + Duration::from_secs(60));
-		Failure::save(&cache, false, Some(&failure)).unwrap();
-		assert!(take_refresh_error(&cache, false).unwrap().is_none());
+		Failure::save(&cache, Policy::Default, Some(&failure)).unwrap();
+		assert!(take_refresh_error(&cache, Policy::Default).unwrap().is_none());
 		let mut failure = Some(failure);
 		for _ in 0..20 {
 			failure = Failure::next(failure, Some(&error), None, now);
@@ -667,11 +744,11 @@ pub mod tests {
 		let failure = Failure::next(failure, Some(&error), Some(Version::new(2, 0, 0)), now).unwrap();
 		assert_eq!(failure.delay, Duration::from_secs(30));
 		assert!(!failure.reported);
-		Failure::save(&cache, false, Some(&failure)).unwrap();
-		assert!(take_refresh_error(&cache, false).unwrap().is_some());
+		Failure::save(&cache, Policy::Default, Some(&failure)).unwrap();
+		assert!(take_refresh_error(&cache, Policy::Default).unwrap().is_some());
 		assert!(Failure::next(Some(failure), None, None, now).is_none());
-		Failure::save(&cache, false, None).unwrap();
-		assert!(Failure::load(&cache, false).unwrap().is_none());
-		Failure::save(&cache, false, None).unwrap();
+		Failure::save(&cache, Policy::Default, None).unwrap();
+		assert!(Failure::load(&cache, Policy::Default).unwrap().is_none());
+		Failure::save(&cache, Policy::Default, None).unwrap();
 	}
 }

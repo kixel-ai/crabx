@@ -111,6 +111,7 @@ pub fn install(args: Vec<OsString>) -> Result<()> {
 	}
 	// A typo, a crate with no usable release, or an ambiguous binary fails now, not on the first run.
 	let age = parsed.minimum_release_age()?;
+	parsed.no_build()?;
 	let cache = cache::Cache::new(&spec, parsed.mode())?;
 	let record = match &spec.version {
 		Some(version) => network::runtime()?.block_on(install::resolve(&cache, &spec.name, version, &parsed))?,
@@ -217,7 +218,7 @@ fn check(dir: &Path, name: &str, path: &Path, krate: &str, bin: &str) -> Result<
 /// cached index allows at the delay, as `network::unpinned` chooses, and either way one the
 /// attestation policy admits.
 fn ran(cache: &cache::Cache, spec: &cli::Spec, args: &cli::Args) -> Result<Option<cache::Record>> {
-	let eligible = |record: &cache::Record| cache.ratchet.eligible(record, args.require_attestation);
+	let eligible = |record: &cache::Record| install::usable(cache, record, args);
 	if let Some(version) = &spec.version {
 		return Ok(match cache.load(version) {
 			Ok(Some(record)) if eligible(&record)? => Some(record),
