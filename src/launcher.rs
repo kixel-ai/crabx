@@ -1,4 +1,4 @@
-use crate::{cache, cli, install, network};
+use crate::{cache, cli, index, install, network};
 use anyhow::{Context, Result, bail, ensure};
 use binstalk_bins as bins;
 use clap::{CommandFactory, FromArgMatches, Parser};
@@ -147,7 +147,8 @@ pub fn install(args: Vec<OsString>) -> Result<()> {
 	if parsed.bin.is_none() {
 		// Pinned to the binary resolved now, so a later release adding or renaming a binary can't
 		// change what this launcher runs. First, as options precede the crate.
-		args.splice(0..0, ["--bin".to_owned(), bin.to_owned()]);
+		// One token, so a name that starts with hyphens stays the option's value.
+		args.insert(0, format!("--bin={bin}"));
 	}
 	let mut launcher = Launcher {
 		// Resolved, so a later install finds it through any alias, even once this one is gone.
@@ -201,9 +202,9 @@ fn check(dir: &Path, name: &str, path: &Path, krate: &str, bin: &str) -> Result<
 		path.display()
 	);
 	if let Some(recorded) = recorded.filter(|_| found == Found::Launcher) {
-		let runs = recorded.runs()?;
+		let runs = recorded.runs(name)?;
 		ensure!(
-			runs.krate.eq_ignore_ascii_case(krate) && runs.bin.as_deref() == Some(bin),
+			same_crate(&runs.krate, krate) && runs.bin.as_deref() == Some(bin),
 			"{} already runs {}; delete it to install {bin} from {krate} there",
 			recorded.path.display(),
 			runs.describe()
@@ -212,10 +213,16 @@ fn check(dir: &Path, name: &str, path: &Path, krate: &str, bin: &str) -> Result<
 	Ok(())
 }
 
+/// Whether two names are one crate, as crates.io sees them: case and `-` against `_` don't matter.
+fn same_crate(a: &str, b: &str) -> bool {
+	let normal = |name: &str| name.to_ascii_lowercase().replace('_', "-");
+	normal(a) == normal(b)
+}
+
 /// What a recorded launcher runs.
 struct Runs {
 	krate: String,
-	/// The binary, or None when the record names none and its cached releases don't agree on one.
+	/// The binary, or None when the record names none and no cached release says which it ran.
 	bin: Option<String>,
 }
 
@@ -318,13 +325,15 @@ impl Launcher {
 	}
 
 	/// The crate and binary this launcher runs, as a run of it resolves them. A launcher an earlier
-	/// crabx recorded may name no binary, so then its cached releases decide, and only when they
-	/// all agree.
-	fn runs(&self) -> Result<Runs> {
-		let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+	/// crabx recorded may name no binary, so then the release it runs, if cached, decides.
+	fn runs(&self, name: &str) -> Result<Runs> {
+		let record = Self::record(name)?;
 		let args = cli::Args::try_parse_from(std::iter::once("crabx").chain(self.args.iter().map(String::as_str)))
 			.with_context(|| {
-				format!("corrupt launcher record for {name}; delete the launcher and its record, and reinstall")
+				format!(
+					"corrupt launcher record {}; delete it and the launcher, and reinstall",
+					record.display()
+				)
 			})?;
 		let spec = args
 			.command
@@ -333,28 +342,39 @@ impl Launcher {
 			.context("a launcher record names no crate")
 			.and_then(cli::Spec::parse)
 			.with_context(|| {
-				format!("corrupt launcher record for {name}; delete the launcher and its record, and reinstall")
+				format!(
+					"corrupt launcher record {}; delete it and the launcher, and reinstall",
+					record.display()
+				)
 			})?;
 		let bin = match &args.bin {
 			Some(bin) => Some(bin.clone()),
 			None => {
 				let cache = cache::Cache::new(&spec, args.mode())?;
-				let versions = match &spec.version {
-					Some(version) => [version.clone()].into(),
-					None => cache.installed()?,
+				// The release a run executes: the pinned one, else the newest installed one the
+				// cached index allows at the launcher's delay. Nothing else says what it ran.
+				let version = match &spec.version {
+					Some(version) => Some(version.clone()),
+					None => match index::Index::load(&cache)? {
+						Some(index) => {
+							index
+								.choose(
+									&cache.installed()?,
+									args.minimum_release_age()?,
+									std::time::SystemTime::now(),
+								)?
+								.installed
+						}
+						None => None,
+					},
 				};
-				let mut bins = std::collections::BTreeSet::new();
-				for version in &versions {
-					// An unusable cache entry says nothing, so it counts as unknown.
-					bins.insert(cache.load(version).ok().flatten().and_then(|record| {
+				// An unusable cache entry says nothing, so it counts as unknown.
+				version
+					.and_then(|version| cache.load(&version).ok().flatten())
+					.and_then(|record| {
 						let bin = record.binary(None, &spec.name).ok()?;
 						bin.strip_suffix(EXE).map(str::to_owned)
-					}));
-				}
-				match bins.into_iter().collect::<Vec<_>>().as_slice() {
-					[Some(bin)] => Some(bin.clone()),
-					_ => None,
-				}
+					})
 			}
 		};
 		Ok(Runs { krate: spec.name, bin })

@@ -69,7 +69,8 @@ and attestation, and its binary at once, so a typo or a crate with no usable rel
 then rather than on its first run. crabx records each launcher, with its version, options, and the binary
 it resolved, so a later release can't change what the launcher runs, under its state directory (`~/.local/state/crabx` on Linux, the local application data
 directory elsewhere); delete a launcher to uninstall it. A crate's other binaries get their own
-launchers with `--bin`. It never overwrites a file it didn't
+launchers with `--bin`. A launcher's file name is the binary's in ASCII lowercase (`Mixed` installs
+`mixed`); the record keeps the binary's own spelling. It never overwrites a file it didn't
 install there, nor installs a name already installed in another directory. A launcher that runs
 another crate or binary, or one an earlier crabx recorded without a binary that its cached releases
 don't agree on, is never replaced; delete it first. A binary named `crabx` can't be a launcher. Bare
