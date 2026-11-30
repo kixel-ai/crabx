@@ -116,8 +116,19 @@ fn rate_limited(headers: &HeaderMap) -> bool {
 	headers.contains_key(header::RETRY_AFTER) || rate_limit_retry_after(headers).is_some()
 }
 
+/// Abort the task if its handle is dropped before it finishes.
 #[derive(Debug)]
-pub(super) struct AutoAbortJoinHandle<T>(JoinHandle<T>);
+pub(crate) struct AutoAbortJoinHandle<T>(JoinHandle<T>);
+
+impl<T> AutoAbortJoinHandle<T> {
+	pub(crate) fn new(handle: JoinHandle<T>) -> Self {
+		Self(handle)
+	}
+
+	pub(crate) async fn join(mut self) -> Result<T, tokio::task::JoinError> {
+		(&mut self.0).await
+	}
+}
 
 impl<T> AutoAbortJoinHandle<T>
 where
@@ -127,7 +138,7 @@ where
 	where
 		F: Future<Output = T> + Send + 'static,
 	{
-		Self(tokio::spawn(future))
+		Self::new(tokio::spawn(future))
 	}
 }
 
@@ -141,8 +152,8 @@ impl<T, E> AutoAbortJoinHandle<Result<T, E>>
 where
 	E: Into<FetchError>,
 {
-	pub(super) async fn flattened_join(mut self) -> Result<T, FetchError> {
-		(&mut self.0).await?.map_err(Into::into)
+	pub(super) async fn flattened_join(self) -> Result<T, FetchError> {
+		self.join().await?.map_err(Into::into)
 	}
 }
 

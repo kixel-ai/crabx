@@ -13,6 +13,18 @@ Run a crates.io CLI from its author's release assets:
 crabx moq-cli --help
 ```
 
+- [Install](#install)
+- [Usage](#usage)
+- [Launchers](#launchers)
+- [Options and environment variables](#options-and-environment-variables)
+- [Trust and verification](#trust-and-verification)
+- [Release age and caching](#release-age-and-caching)
+- [For maintainers](#for-maintainers)
+- [Development and releases](#development-and-releases)
+- [Security](https://github.com/kixel-ai/crabx/blob/main/SECURITY.md)
+
+## Install
+
 Install crabx once, from its release:
 
 ```sh
@@ -28,6 +40,13 @@ The installers fetch the newest stable release into `~/.local/bin`; set `CRABX_V
 `Path`, which terminals opened afterwards pick up; `install.sh` only says when it is missing from `PATH`,
 so add it there yourself before running `crabx` by name. Prebuilt crabx covers x86_64 and arm64 on glibc
 Linux (2.28 or later), macOS, and Windows; elsewhere, such as on musl, use `cargo install`.
+
+The `curl | sh` and `curl.exe | iex` lines trust HTTPS, `crabx.kixel.me`, and GitHub Releases
+directly, with no attestation check. The GitHub Release archives the npm packages are built from
+are verified against their attestations before the packages are published, and `cargo install --locked crabx` compiles crabx from
+crates.io. [SECURITY.md](https://github.com/kixel-ai/crabx/blob/main/SECURITY.md) describes these boundaries and how to verify crabx's own
+releases.
+
 Crates follow the installer, each installed with `crabx install` once crabx is: name them as arguments,
 or space-separated in `CRABX_INSTALL`, which also fits the PowerShell line above. A crate's author can
 thereby publish a one-line installer, with no per-crate config:
@@ -39,7 +58,7 @@ powershell -ExecutionPolicy Bypass -c "& ([scriptblock]::Create((curl.exe --prot
 
 Each crate is `CRATE` or `CRATE@VERSION`, and the installer stops at the first that fails.
 
-Then:
+## Usage
 
 ```sh
 crabx moq-cli --help
@@ -51,6 +70,26 @@ Options go before the crate. Everything after it, including flags, spaces, and
 non-UTF-8 arguments on Unix, goes to the downloaded binary. A crate with several
 binaries uses the one named after the crate, or its only binary. Otherwise choose
 `--bin NAME`.
+
+Registry lookups and cache keys are case-insensitive. A source build
+preserves the typed crate spelling for Cargo. Binary names passed through `--bin`
+retain their spelling.
+
+Unix uses `exec`, preserving the PID, arguments, standard streams, signals, and exit
+status. Windows starts the program with inherited console and standard streams and
+returns its exit code. crabx itself must run on glibc to download prebuilt Linux binaries;
+musl builds of crabx compile every crate. On glibc Linux, crabx runs a crate's
+`-linux-gnu` build, or its static `-linux-musl` build when discovery finds no gnu one; a
+dynamically linked musl build counts as missing.
+
+crabx uses binstalk's release discovery, archive layouts, and signature verification.
+It never installs into `~/.cargo/bin`. A release with no usable prebuilt binary for this
+platform compiles with `cargo install --locked` into crabx's cache instead, saying so on
+stderr. An invalid `pkg-url` stops release discovery. Pass `--build` to compile explicitly.
+Trust failures never fall back to compiling.
+
+## Launchers
+
 `crabx install` puts crabx on PATH, in the installers' directory, copying itself there when it
 runs from elsewhere, such as npm's cache. `crabx install CRATE[@VERSION]` also puts a launcher
 named after the binary it resolves there, so `rg --help` runs `crabx --bin rg ripgrep --help`:
@@ -81,29 +120,28 @@ PATH lacks it, so add the directory to PATH yourself before running `crabx` or a
 name. Run a crate named
 `install` as `crabx install@VERSION`.
 
-Registry lookups and cache keys are case-insensitive. A source build
-preserves the typed crate spelling for Cargo. Binary names passed through `--bin`
-retain their spelling.
+## Options and environment variables
 
-crabx uses binstalk's release discovery, archive layouts, and signature verification.
-It never installs into `~/.cargo/bin`. A release with no usable prebuilt binary for this
-platform compiles with `cargo install --locked` into crabx's cache instead, saying so on
-stderr. An invalid `pkg-url` stops release discovery. Pass `--build` to compile explicitly.
-Trust failures never fall back to compiling.
-Cargo runs from the filesystem root, not the current directory, which may be an
-untrusted checkout, with `CARGO`, `CARGO_HOME`, `CARGO_TARGET_DIR` (or
-`CARGO_BUILD_TARGET_DIR`), and `PATH` resolved
-against the current directory first. Since Cargo reads `.cargo/config.toml` and
-`.cargo/config` in `CARGO_HOME`'s parent directories, a `CARGO_HOME` set or a
-target directory inside the current git checkout (or its superproject), Cargo
-configuration in a parent `CARGO_HOME` shares with the current directory, or Cargo or
-rustup configuration (`rust-toolchain.toml`) at the root is an error. A cached build
-still runs and its background refresh still checks the index for yanks and fetches prebuilt
-releases; only the build of a new release fails, and the next run reports it.
-`--allow-quickinstall` permits cargo-quickinstall's third-party builds after the
-author's releases; those have a separate cache from the default trust policy.
-Quickinstall downloads require its minisign signature, checked against every byte before the
-archive is unpacked; a missing signature is an error.
+Options go before the crate, or for `crabx install`, after `install` and before the crate.
+`crabx --help` and `crabx install --help` list them.
+
+| Option or variable | Effect |
+| --- | --- |
+| `--bin NAME` | Run this binary when the crate ships several. |
+| `--build` | Compile with `cargo install --locked` instead of downloading a binary. |
+| `--allow-quickinstall` | Allow cargo-quickinstall's third-party builds after the author's releases. |
+| `--require-attestation` | Refuse any release without a verified attestation, even on a crate's first run. |
+| `--minimum-release-age DURATION`, `CRABX_MINIMUM_RELEASE_AGE` | Skip an unpinned crate's releases younger than this (default `24h`, `0s` for none). |
+| `GH_TOKEN`, `GITHUB_TOKEN` | Raise GitHub's API rate limit for release discovery and attestations; crabx sends them only to `api.github.com`, but the program it runs inherits them. |
+| `CRABX_INSTALL_DIR` | Where `crabx install`, `install.sh`, and `install.ps1` put crabx and launchers (default `~/.local/bin`). |
+| `CRABX_VERSION` | The crabx version `install.sh` and `install.ps1` install (default: the newest stable one). |
+| `CRABX_INSTALL` | Space-separated crates `install.sh` and `install.ps1` install after crabx. |
+
+## Trust and verification
+
+[SECURITY.md](https://github.com/kixel-ai/crabx/blob/main/SECURITY.md) summarizes the threat model; these are the full rules.
+
+### Attestations
 
 For GitHub repositories, crabx checks GitHub's attestations API for the downloaded
 archive's SHA-256 before decompressing or installing anything. Public Sigstore bundles verify their
@@ -132,11 +170,7 @@ discovery and attestations; they are sent only to GitHub's API, `api.github.com`
 release archives without them, so releases from private GitHub repositories count as
 missing, and those crates compile.
 
-Every download has a budget, and exceeding one is an error. A release archive stages at most
-512 MiB and unpacks to at most 2 GiB and 10,000 files and directories, never unpacking links. A
-`.crate` is at most 64 MiB, checked against crates.io's index checksum before it is decompressed,
-and a sparse-index file at most 16 MiB. Signatures are at most 64 KiB, and attestations at most
-32 pages of 4 MiB, verified within two minutes.
+### Signers and origins
 
 Workflow certificates must name the crate's repository and either that repository's
 workflow or crabx's reusable pipeline, `.github/workflows/crabx.yml` in this repository. Source refs must be tags or branches, excluding
@@ -161,6 +195,46 @@ usable prebuilt binary. The verified result
 stays with the cached entry; a pinned, cached invocation makes no network request and
 requires neither Cargo nor GitHub's CLI.
 
+### Source builds and quickinstall
+
+Cargo runs from the filesystem root, not the current directory, which may be an
+untrusted checkout, with `CARGO`, `CARGO_HOME`, `CARGO_TARGET_DIR` (or
+`CARGO_BUILD_TARGET_DIR`), and `PATH` resolved
+against the current directory first. Since Cargo reads `.cargo/config.toml` and
+`.cargo/config` in `CARGO_HOME`'s parent directories, a `CARGO_HOME` set or a
+target directory inside the current git checkout (or its superproject), Cargo
+configuration in a parent `CARGO_HOME` shares with the current directory, or Cargo or
+rustup configuration (`rust-toolchain.toml`) at the root is an error. A cached build
+still runs and its background refresh still checks the index for yanks and fetches prebuilt
+releases; only the build of a new release fails, and the next run reports it.
+`--allow-quickinstall` permits cargo-quickinstall's third-party builds after the
+author's releases; those have a separate cache from the default trust policy.
+Quickinstall downloads require its minisign signature, checked against every byte before the
+archive is unpacked; a missing signature is an error.
+
+### Download budgets
+
+Every download has a budget, and exceeding one is an error. A release archive stages at most
+512 MiB and unpacks to at most 2 GiB and 10,000 files and directories, never unpacking links. A
+`.crate` is at most 64 MiB, checked against crates.io's index checksum before it is decompressed,
+and a sparse-index file at most 16 MiB. Signatures are at most 64 KiB, and attestations at most
+32 pages of 4 MiB, verified within two minutes.
+
+## Release age and caching
+
+### Release age
+
+An unpinned invocation runs the newest stable, non-yanked release published at least 24
+hours ago, by the `pubtime` crates.io's sparse index records, never a prerelease. A
+hijacked release is usually yanked within hours, so the delay keeps most of them from ever
+running. `--minimum-release-age DURATION` or `CRABX_MINIMUM_RELEASE_AGE` changes the
+delay, as a whole number of `s`, `m`, `h`, `d`, or `w`, such as `7d`; `0s` turns it off.
+A pinned `crate@version` ignores it. When no release is old enough, crabx names the newest
+and when it qualifies; pin it or pass `--minimum-release-age 0s` to run it sooner. A
+release whose index entry has no `pubtime` is an error, not old enough.
+
+### Cache
+
 Caches live in the operating system's user cache directory, under
 `crabx/v2/<host>/<trust-policy>/<crate>/<version>`. Entries are staged, verified, and
 published atomically under a per-crate lock. An incomplete or corrupt entry fails
@@ -173,14 +247,7 @@ under that lock. Malformed index or refresh state (`index.json`, `failure.json`)
 fails with its path; delete that file to reset update tracking. Pinned invocations do
 not read either.
 
-An unpinned invocation runs the newest stable, non-yanked release published at least 24
-hours ago, by the `pubtime` crates.io's sparse index records, never a prerelease. A
-hijacked release is usually yanked within hours, so the delay keeps most of them from ever
-running. `--minimum-release-age DURATION` or `CRABX_MINIMUM_RELEASE_AGE` changes the
-delay, as a whole number of `s`, `m`, `h`, `d`, or `w`, such as `7d`; `0s` turns it off.
-A pinned `crate@version` ignores it. When no release is old enough, crabx names the newest
-and when it qualifies; pin it or pass `--minimum-release-age 0s` to run it sooner. A
-release whose index entry has no `pubtime` is an error, not old enough.
+### Updates
 
 Each unpinned invocation picks from the crate's cached index with its own delay and the
 current time; only a cache with no index fetches it first. It runs the newest installed
@@ -199,12 +266,7 @@ installation fails. Installing a release also makes the requests binstalk or Car
 and crabx's own bounded read of the crate's index entry and `.crate` for its manifest. Release requests have a
 five-minute total timeout and a 30-second read timeout.
 
-Unix uses `exec`, preserving the PID, arguments, standard streams, signals, and exit
-status. Windows starts the program with inherited console and standard streams and
-returns its exit code. crabx itself must run on glibc to download prebuilt Linux binaries;
-musl builds of crabx compile every crate. On glibc Linux, crabx runs a crate's
-`-linux-gnu` build, or its static `-linux-musl` build when discovery finds no gnu one; a
-dynamically linked musl build counts as missing.
+## For maintainers
 
 `crabx init`, run in a public crate repository, writes the caller of
 [crabx's release pipeline](pipeline/README.md) to
@@ -213,10 +275,12 @@ version gets attested binaries crabx runs. It takes no options, reads origin's
 default branch from git, and never overwrites a different existing file. Run a crate
 named `init` as `crabx init@VERSION`.
 
-crabx.kixel.me has the same setup without a terminal: enter `owner/repo` and it opens GitHub's new-file
-editor on the default branch with that workflow filled in. It checks the repository from the browser much as
-`crabx init` does (it also refuses a very large repository, and one that already has the file even if it is
-correct), and no server or credential is involved.
+crabx.kixel.me has the same setup without a terminal: enter `owner/repo` or the repository's GitHub URL
+and it opens GitHub's new-file editor on the default branch with that workflow filled in. It checks the
+repository from the browser much as `crabx init` does (it also refuses a very large repository, and one that
+already has the file even if it is correct), and no server or credential is involved.
+
+## Development and releases
 
 Develop in the Nix dev shell with `just ci`, and `just run <crate> [args]`.
 `.github/workflows/e2e.yml` runs each night: it builds this commit's crabx as a release does and runs it with

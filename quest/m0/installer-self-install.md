@@ -12,7 +12,7 @@ Decided 2026-11-29 (maintainer, /quest-plan):
 
 - ✅ Land in `m0` before site promotion (rejected: deferring to `m1`; dropping).
 - ✅ Keep `src/launcher.rs`'s PowerShell call for updating Windows User `Path` rather than introducing `unsafe` Win32 registry FFI, since it only runs during `crabx install` and delegating from `install.ps1` already removes the active duplicate path (rejected: replacing PowerShell in `src/launcher.rs` with Win32 FFI).
-- ✅ Do not add in-script checksum or `gh attestation verify` checks to `install.sh` / `install.ps1`; keep them zero-dependency and document the trust boundary in [security-md-and-docs](/quest/m0/security-md-and-docs.md) (rejected: running `gh attestation verify` in the installers, which breaks when `gh` is installed without auth; publishing a Pages SHA-256 manifest).
+- ✅ Do not add in-script checksum or `gh attestation verify` checks to `install.sh` / `install.ps1`; keep them zero-dependency and document the trust boundary in `SECURITY.md` (rejected: running `gh attestation verify` in the installers, which breaks when `gh` is installed without auth; publishing a Pages SHA-256 manifest).
 
 Implementation notes:
 

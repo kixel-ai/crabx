@@ -53,10 +53,7 @@ fn setup(temp: &Path) -> PathBuf {
 		r#"fn main() { println!("{:?}", std::env::args().skip(1).collect::<Vec<_>>()); std::process::exit(37); }"#,
 	)
 	.unwrap();
-	let root = cache(temp)
-		.join("crabx/v2")
-		.join(binstalk::TARGET)
-		.join("author/fixture");
+	let root = cache(temp).join("crabx/v2").join(env!("TARGET")).join("author/fixture");
 	fs::create_dir_all(root.join("1.2.3/bin")).unwrap();
 	let status = Command::new("rustc")
 		.arg(&source)
