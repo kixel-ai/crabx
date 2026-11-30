@@ -95,7 +95,7 @@ fn setup(temp: &Path, name: &str) -> std::path::PathBuf {
 	);
 	let root = cache(temp)
 		.join("crabx/v2")
-		.join(binstalk::TARGET)
+		.join(env!("TARGET"))
 		.join("author")
 		.join(name);
 	let entry = root.join("1.2.3");
@@ -117,7 +117,7 @@ fn legacy_cache_entries_never_run() {
 	for mode in ["author", "quickinstall"] {
 		let legacy = cache(temp.path())
 			.join("crabx/v1")
-			.join(binstalk::TARGET)
+			.join(env!("TARGET"))
 			.join(mode)
 			.join("fixture");
 		fs::create_dir_all(legacy.parent().unwrap()).unwrap();
@@ -146,7 +146,7 @@ fn build_is_explicit_host_targeted_and_separate_from_author_cache() {
 	// A build from before Cargo left the caller's directory, which must never run again.
 	let legacy = cache(temp.path())
 		.join("crabx/v1")
-		.join(binstalk::TARGET)
+		.join(env!("TARGET"))
 		.join("build/fixture/1.2.3");
 	fs::create_dir_all(legacy.join("bin")).unwrap();
 	fs::write(legacy.join("bin/tool"), "#!/bin/sh\nexit 38\n").unwrap();
@@ -164,7 +164,7 @@ fn build_is_explicit_host_targeted_and_separate_from_author_cache() {
 		.args(["--build", "FiXtUrE@1.2.3", "built argument"])
 		.env("CARGO", temp.path().join("helper"))
 		.env("CRABX_TEST_CRATE", "FiXtUrE")
-		.env("CRABX_TEST_TARGET", binstalk::TARGET)
+		.env("CRABX_TEST_TARGET", env!("TARGET"))
 		.env("PATH", "")
 		.output()
 		.unwrap();
@@ -176,7 +176,7 @@ fn build_is_explicit_host_targeted_and_separate_from_author_cache() {
 	);
 	let built = cache(temp.path())
 		.join("crabx/v2")
-		.join(binstalk::TARGET)
+		.join(env!("TARGET"))
 		.join("build/fixture/1.2.3");
 	assert!(built.join(".crates2.json").is_file());
 	assert!(built.join("record.json").is_file());
@@ -264,7 +264,7 @@ fn exec_preserves_signals_and_incomplete_cache_is_an_error() {
 }
 
 fn ratchet(temp: &Path) -> std::path::PathBuf {
-	cache(temp).join("crabx/v2").join(binstalk::TARGET).join("attested")
+	cache(temp).join("crabx/v2").join(env!("TARGET")).join("attested")
 }
 
 #[test]
@@ -292,7 +292,7 @@ fn a_verified_attestation_in_any_cache_refuses_later_unattested_releases() {
 	let attested = r#"{"version":"1.0.0","bins":["tool"],"source":"GitHub attestations (1) sha256:00"}"#;
 	let legacy = cache(temp.path())
 		.join("crabx/v1")
-		.join(binstalk::TARGET)
+		.join(env!("TARGET"))
 		.join("quickinstall/fixture/1.0.0");
 	fs::create_dir_all(&legacy).unwrap();
 	fs::write(legacy.join("record.json"), attested).unwrap();
@@ -361,7 +361,7 @@ fn cold_unpinned_build_installs_the_chosen_release_before_binary_selection() {
 	setup(temp.path(), "fixture");
 	let root = cache(temp.path())
 		.join("crabx/v2")
-		.join(binstalk::TARGET)
+		.join(env!("TARGET"))
 		.join("build/fixture");
 	// Cargo would pick 1.3.0, which is under a day old; the helper requires `--version =1.2.3`.
 	index(&root, &[("1.3.0", Some(1)), ("1.2.3", Some(48))]);
@@ -369,7 +369,7 @@ fn cold_unpinned_build_installs_the_chosen_release_before_binary_selection() {
 	let output = crabx(temp.path())
 		.args(["--build", "--bin", "missing", "fixture"])
 		.env("CARGO", temp.path().join("helper"))
-		.env("CRABX_TEST_TARGET", binstalk::TARGET)
+		.env("CRABX_TEST_TARGET", env!("TARGET"))
 		.output()
 		.unwrap();
 	assert_eq!(output.status.code(), Some(1));
@@ -533,7 +533,7 @@ impl Checkout {
 		} else {
 			checkout.join("cache")
 		};
-		let root = caches.join("crabx/v2").join(binstalk::TARGET).join("build/fixture");
+		let root = caches.join("crabx/v2").join(env!("TARGET")).join("build/fixture");
 		let log = temp.path().join("cargo.log");
 		Self { temp, root, log }
 	}
@@ -548,7 +548,7 @@ impl Checkout {
 			.env("TMPDIR", checkout.join("tmp"))
 			.env("CARGO_HOME", "../../trusted-home")
 			.env("PATH", "../../toolchain/bin")
-			.env("CRABX_TEST_TARGET", binstalk::TARGET)
+			.env("CRABX_TEST_TARGET", env!("TARGET"))
 			.env("CRABX_TEST_LOG", &self.log)
 			.env("HTTPS_PROXY", "http://127.0.0.1:1");
 		command
