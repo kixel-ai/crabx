@@ -364,7 +364,7 @@ pub fn report_refresh(cache: &Cache, name: &str, strict: bool) -> Result<()> {
 	if let Some(version) = take_compiled(cache)? {
 		eprintln!(
 			"crabx: the last background update compiled {name}@{version} with cargo install, since it has no usable prebuilt release for {}",
-			binstalk::TARGET
+			env!("TARGET")
 		);
 	}
 	if let Some(error) = take_refresh_error(cache, strict)? {
