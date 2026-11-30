@@ -103,18 +103,12 @@ dir=${CRABX_INSTALL_DIR:-$HOME/.local/bin}
 name=crabx-$target-v$version
 url=https://github.com/kixel-ai/crabx/releases/download/crabx-v$version/$name.tgz
 
-if "$old"; then
-    temp=$(mktemp -d)
-else
-    # The extracted crabx must run even when the system's temporary directory is mounted noexec.
-    mkdir -p "$dir"
-    temp=$(mktemp -d "$dir/.crabx.XXXXXX")
-fi
+temp=$(mktemp -d)
 staged=
-# Remove what is staged on any exit, including an interrupt, but never the installed binary.
+# Clean up the shell installer's scratch paths, including on an interrupt.
 cleanup() {
     rm -rf "$temp"
-    [ -z "$staged" ] || rm -f "$staged"
+    [ -z "$staged" ] || rm -rf "$staged"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -123,11 +117,12 @@ trap 'exit 129' HUP
 echo "crabx install: downloading crabx $version for $target" >&2
 curl --proto '=https' --tlsv1.2 -fsSL "$url" -o "$temp/crabx.tgz" || fail "cannot download $url; crabx $version's binaries may not be released yet"
 tar -xzf "$temp/crabx.tgz" -C "$temp" "$name/crabx"
+bootstrap=$temp/$name/crabx
 if "$old"; then
     mkdir -p "$dir"
     # Stage in $dir, so the final rename stays on one filesystem and a running crabx keeps its old file.
     staged=$(mktemp "$dir/.crabx.XXXXXX")
-    mv "$temp/$name/crabx" "$staged"
+    mv "$bootstrap" "$staged"
     chmod 755 "$staged"
     mv "$staged" "$dir/crabx"
     staged=
@@ -137,7 +132,15 @@ if "$old"; then
         *) echo "crabx install: add $dir to PATH to run crabx" >&2 ;;
     esac
 else
-    "$temp/$name/crabx" install || fail "crabx install failed"
+    # Keep the archive in temporary storage even when that filesystem is mounted noexec.
+    if [ ! -x "$bootstrap" ]; then
+        mkdir -p "$dir"
+        staged=$(mktemp -d "$dir/.crabx.XXXXXX")
+        mv "$bootstrap" "$staged/crabx"
+        bootstrap=$staged/crabx
+        chmod 755 "$bootstrap"
+    fi
+    "$bootstrap" install || fail "crabx install failed"
 fi
 # One crate at a time, as `crabx install` takes one, stopping at the first failure.
 for spec in "$@"; do

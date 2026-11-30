@@ -34,12 +34,12 @@ def index(*entries, reverse=False):
     return "\n".join(json.dumps(e, separators=(",", ":")) for e in entries).encode()
 
 
-def archive(path, members):
+def archive(path, members, *, mode=0o755):
     with tarfile.open(path, "w:gz") as tar:
         for name, data in members.items():
             info = tarfile.TarInfo(name)
             info.size = len(data)
-            info.mode = 0o755
+            info.mode = mode
             tar.addfile(info, io.BytesIO(data))
 
 
@@ -453,11 +453,11 @@ https://github.com/kixel-ai/crabx/releases/download/crabx-v*/*) cp "{self.served
 *) exit 22 ;;
 esac""")
 
-    def serve_crabx(self, version, script):
+    def serve_crabx(self, version, script, *, mode=0o755):
         name = f"crabx-x86_64-unknown-linux-gnu-v{version}"
-        archive(self.served / f"{name}.tgz", {f"{name}/crabx": f"#!/bin/sh\n{script}".encode()})
+        archive(self.served / f"{name}.tgz", {f"{name}/crabx": f"#!/bin/sh\n{script}".encode()}, mode=mode)
 
-    def serve_current_crabx(self, version):
+    def serve_current_crabx(self, version, *, mode=0o755):
         self.serve_crabx(version, f"""
 set -eu
 if [ "${{1:-}}" != install ]; then
@@ -467,14 +467,15 @@ fi
 echo "$*" >> "{self.installs}"
 dir=${{CRABX_INSTALL_DIR:-$HOME/.local/bin}}
 if [ "$#" -eq 1 ]; then
-    case $0 in "$dir"/*/crabx) ;; *) exit 2 ;; esac
+    root=${{BOOTSTRAP_ROOT:-$TMPDIR}}
+    case $0 in "$root"/*/crabx) ;; *) exit 2 ;; esac
     mkdir -p "$dir"
     cp "$0" "$dir/crabx"
 else
     [ "$0" = "$dir/crabx" ]
     [ "$2" != bad ]
 fi
-""")
+""", mode=mode)
 
     def fake(self, name, body):
         (self.bin / name).write_text("#!/bin/sh\n" + body + "\n")
@@ -584,6 +585,16 @@ fi
         self.assertEqual([path.name for path in dir.iterdir()], ["crabx"])
         self.assertEqual(subprocess.run([dir / "crabx"], capture_output=True, text=True).stdout, f"crabx {version}\n")
         self.assertEqual(self.installs.read_text().splitlines(), ["install"])
+
+    def test_bootstrap_moves_to_the_install_directory_when_it_cannot_run_in_tmp(self):
+        version = "0.2.0"
+        # Simulate a denied execute check without mounting a filesystem in the test.
+        self.serve_current_crabx(version, mode=0o644)
+        dir = self.temp / "dest"
+        result = self.install(CRABX_VERSION=version, CRABX_INSTALL_DIR=str(dir), BOOTSTRAP_ROOT=str(dir))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"-o {self.tmp}/", (self.temp / "curl.log").read_text())
+        self.assertEqual([path.name for path in dir.iterdir()], ["crabx"])
 
     def test_pinned_0_1_0_self_installs_without_the_install_subcommand(self):
         dir = self.temp / "dir"
