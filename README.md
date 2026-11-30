@@ -92,10 +92,11 @@ Trust failures never fall back to compiling.
 
 ## Launchers
 
-`crabx install`, or `crabx install crabx`, puts crabx on PATH, in the installers' directory,
-copying itself there when it runs from elsewhere, such as npm's cache; it takes no version or
-options, since it installs the crabx that runs it, as does `crabx` among other crates. `crabx install CRATE[@VERSION]...` also puts a launcher
-for each crate, named after the binary it resolves, there, so `rg --help` runs `crabx --bin rg ripgrep --help`:
+`crabx install` puts crabx on PATH, in the installers' directory, copying itself there when it
+runs from elsewhere, such as npm's cache. `crabx` as a crate to install, alone or among others,
+does the same in its turn, and takes no version or options. `crabx install CRATE[@VERSION]...`
+also puts a launcher for each crate, named after the binary it resolves, there, so
+`rg --help` runs `crabx --bin rg ripgrep --help`:
 
 ```sh
 crabx install ripgrep moq-cli@0.14.16

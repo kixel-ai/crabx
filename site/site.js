@@ -4,7 +4,7 @@
 const copy = document.querySelector(".copy");
 copy.hidden = false;
 copy.addEventListener("click", async () => {
-	const command = [...copy.parentElement.querySelectorAll(".sel")].find((sel) => sel.checkVisibility());
+	const command = [...copy.parentElement.querySelectorAll(".sel")].find((sel) => sel.getClientRects().length > 0);
 	try {
 		await navigator.clipboard.writeText(command.textContent);
 		copy.textContent = "Copied";

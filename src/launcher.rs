@@ -102,30 +102,30 @@ pub fn install(args: Vec<OsString>) -> Result<()> {
 		"--bin names one crate's binary; install a crate with --bin on its own"
 	);
 	// Every crate is checked before any installs, so a typo or a misplaced option installs nothing.
-	let mut specs = Vec::new();
-	for krate in crates {
-		ensure!(
-			!krate.starts_with('-'),
-			"crabx install takes its options before the crates, so {krate:?} can't follow one; the launcher passes the arguments it is started with to the crate"
-		);
-		let spec = cli::Spec::parse(krate)?;
-		// crabx as a crate is the crabx that runs, which every install puts on PATH.
-		if spec.name.eq_ignore_ascii_case("crabx") {
+	let specs = crates
+		.iter()
+		.map(|krate| {
 			ensure!(
-				spec.version.is_none() && options.is_empty(),
-				"`crabx install crabx` takes no version or options: it puts this crabx on PATH, so install another version with `npx @kixel/crabx@VERSION install crabx`, or run one with `crabx crabx@VERSION`"
+				!krate.starts_with('-'),
+				"crabx install takes its options before the crates, so {krate:?} can't follow one; the launcher passes the arguments it is started with to the crate"
 			);
-		} else {
-			specs.push((krate, spec));
+			let spec = cli::Spec::parse(krate)?;
+			// crabx as a crate is the crabx that runs, which takes no version or options.
+			let own = spec.name.eq_ignore_ascii_case("crabx");
+			ensure!(
+				!own || (spec.version.is_none() && options.is_empty()),
+				"crabx as a crate to install takes no version or options: it puts this crabx on PATH, so install crabx apart from other crates, install another version with `npx @kixel/crabx@VERSION install`, or run one with `crabx crabx@VERSION`"
+			);
+			Ok((!own).then_some(spec))
+		})
+		.collect::<Result<Vec<_>>>()?;
+	for (index, (krate, spec)) in crates.iter().zip(&specs).enumerate() {
+		match spec {
+			Some(spec) => install_crate(&dir, &parsed, options, krate, spec)?,
+			None => install_only_self(&dir)?,
 		}
-	}
-	if specs.is_empty() {
-		return install_only_self(&dir);
-	}
-	for (index, (krate, spec)) in specs.iter().enumerate() {
-		install_crate(&dir, &parsed, options, krate, spec)?;
 		// Once the first launcher exists, so an interrupted or failed later crate still leaves it usable.
-		if index == 0 {
+		if index == 0 && spec.is_some() {
 			on_path(&dir)?;
 		}
 	}
