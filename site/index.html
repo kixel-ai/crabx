@@ -155,7 +155,7 @@
   <ul class="points">
     <li>GitHub attestations must be signed by the crate's own repository. <strong>A bad
     attestation is an error, never a warning.</strong></li>
-    <li>Once a crate has an attested release, crabx refuses an unattested one.</li>
+    <li>Once crabx has seen an attested release of a crate, it refuses an unattested one.</li>
     <li>An unpinned run waits 24 hours before picking up a new release.</li>
     <li>Third-party builds from cargo-quickinstall are off unless you pass
     <code>--allow-quickinstall</code>.</li>
