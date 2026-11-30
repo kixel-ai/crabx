@@ -22,13 +22,22 @@ author's attested release runs.
   attestations API before decompressing anything, and verifies each bundle's certificate,
   signature, digest, and transparency log or RFC 3161 time against Sigstore's production root or
   GitHub's, both refreshed through TUF. A malformed bundle or an API or verification failure is an
-  error, never a fallback.
+  error, never a fallback. Redirects for attestation pages stay on `https://api.github.com`.
+  External bundle downloads can redirect across HTTPS origins and carry no GitHub credential.
 - **Signer binding**: workflow certificates must name the crate's repository and either its own
-  workflow or crabx's pipeline (`.github/workflows/crabx.yml` in this repository), from a tag
-  matching the release or, for the pipeline only, a branch whose signed provenance names the
-  requested crate, version, and a GitHub-hosted runner. GitHub's own release attestations must
-  carry GitHub's release-service identity and sign the crate's repository and matching release tag. Every GitHub origin a download touches, including
-  redirects, must be that repository, and the release's tag must name the requested version.
+  workflow or crabx's pipeline (`.github/workflows/crabx.yml` in this repository). The author's
+  workflow must sign from a tag. GitHub release attestations must carry GitHub's release-service
+  identity and sign the crate's repository and tag. In both cases the tag must match the GitHub
+  release asset's decoded tag exactly. If the asset URL supplies no GitHub release tag, the
+  attested tag must be `VERSION` or `vVERSION`.
+- **Pipeline provenance**: for builds from branches and tags, signed SLSA provenance binds the
+  archive to the requested crate and version. The Fulcio certificate and the provenance must
+  both record `runner_environment` as `github-hosted`. A build's triggering tag may differ from
+  the release tag.
+- **Release origins**: any GitHub repository named by an archive URL or redirect must agree
+  with the repository checked for attestations. The asset path must start with
+  `/<owner>/<repo>/releases/download/<tag>/<asset>` with a nonempty tag and asset to supply a
+  release tag. A GitHub release archive's tag must name the requested version.
 - **Attestation ratchet**: once crabx has verified an attestation for any of a crate's author
   releases, it refuses to cache or run an unattested one, since GitHub answers an archive swapped
   for an unattested one as if it were never attested. Before that first verified attestation, such
@@ -44,6 +53,9 @@ author's attested release runs.
 - **Pipeline credentials**: in the pipeline, build jobs hold read-only tokens and no OIDC
   permission; only the `publish` job, which runs no crate code, holds write and attestation
   permissions.
+- **Pipeline discovery**: the current manifest's `publish = false` or explicit registry list
+  without `crates-io`, including `publish = []`, skips crates.io discovery and backfills.
+  Workspace-inherited `publish` settings keep the manifest eligible for discovery.
 
 [README.md](README.md#trust-and-verification) and [pipeline/README.md](pipeline/README.md) give
 the full rules.
@@ -74,21 +86,25 @@ the full rules.
 
 crabx's release archives are attested by its pipeline on `main`. The signer alone doesn't name a
 release, since every crabx release is signed by the same workflow, so check that the signed
-provenance names the `crabx` crate and the version you expect, as `release.py` does. With GitHub's
-CLI and `jq`:
+provenance names the `crabx` crate and the version you expect. Check the runner environment in
+both the certificate and provenance. With GitHub's CLI and `jq`:
 
 ```sh
 gh release download crabx-v0.2.1 -R kixel-ai/crabx -p 'crabx-x86_64-unknown-linux-gnu-v0.2.1.tgz' &&
 gh attestation verify crabx-x86_64-unknown-linux-gnu-v0.2.1.tgz --repo kixel-ai/crabx \
   --signer-workflow kixel-ai/crabx/.github/workflows/crabx.yml --source-ref refs/heads/main \
   --deny-self-hosted-runners --format json > attestation.json &&
-jq -e '.[].verificationResult.statement.predicate.buildDefinition.externalParameters
+jq -e '.[].verificationResult
+  | select(.signature.certificate.runnerEnvironment == "github-hosted")
+  | .statement.predicate.buildDefinition
+  | select(.internalParameters.github.runner_environment == "github-hosted")
+  | .externalParameters
   | select(.crate == "crabx" and .version == "0.2.1")' attestation.json &&
 echo verified
 ```
 
-It prints `verified` only if every step succeeds: `gh attestation verify` fails on any verification
-or API error, and `jq -e` fails when no attestation names that crate and version.
+It prints `verified` when `gh attestation verify` succeeds and `jq -e` finds a verified attestation
+with the expected crate, version, and runner claims.
 
 The npm packages carry npm provenance from Trusted Publishing; `npm audit signatures` checks the
 registry signatures and provenance of `@kixel/crabx` packages in a project that installed them.
