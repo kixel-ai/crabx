@@ -43,8 +43,70 @@ jobs:
           cp install.sh install.ps1 _site/
           # The caller crabx init writes, which the site's setup form fills in, so they cannot drift.
           cp src/binaries.yml _site/
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - id: upload
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: _site
+      # Deploys by the uploaded artifact's ID instead of actions/deploy-pages, which looks the
+      # artifact up by name in an eventually consistent listing that can miss a just-finished
+      # upload (actions/deploy-pages#451) and that a rerun's second artifact makes ambiguous.
       - id: deploy
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        name: Deploy
+        env:
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/pages/deployments"
+
+          # The OIDC token with the default audience, as deploy-pages' core.getIDToken() requests.
+          oidc=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er .value)
+          echo "::add-mask::$oidc"
+
+          # jq alone reads the token, from its environment, keeping it off any command line.
+          deployment=$(OIDC=$oidc jq -n --argjson artifact_id "$ARTIFACT_ID" --arg sha "$SHA" \
+            '{artifact_id: $artifact_id, pages_build_version: $sha, oidc_token: env.OIDC}' |
+            gh api -X POST "$api" --input -)
+          unset oidc
+          id=$(jq -er .id <<<"$deployment")
+          jq -er '"page_url=\(.page_url)"' <<<"$deployment" >>"$GITHUB_OUTPUT"
+          echo "Created Pages deployment $id of artifact $ARTIFACT_ID"
+
+          # Any exit before a final status (a timeout, a failed poll, or a run cancelled by a
+          # newer push under cancel-in-progress) cancels the deployment rather than leaving it
+          # pending behind a newer one.
+          final=
+          trap '[[ -n $final ]] || gh api -X POST "$api/$id/cancel" >/dev/null' EXIT
+          trap 'exit 1' INT TERM
+
+          # Polls as deploy-pages does: 5s growing 1.5x to 30s, giving up after 10 minutes.
+          deadline=$((SECONDS + 600))
+          interval=5
+          while true; do
+            # In the background so a cancellation's signal interrupts the wait.
+            sleep "$interval" &
+            wait $!
+            status=$(gh api "$api/$id" --jq .status)
+            case "$status" in
+              succeed)
+                final=1
+                echo "Deployed $SHA"
+                exit 0
+                ;;
+              deployment_failed | deployment_content_failed | deployment_cancelled | deployment_lost)
+                final=1
+                echo "::error::Pages deployment $id ended with status $status"
+                exit 1
+                ;;
+            esac
+            # Every other status, including deployment_attempt_error which Pages retries itself,
+            # is still in progress.
+            echo "Status: $status"
+            if ((SECONDS >= deadline)); then
+              echo "::error::Pages deployment $id still $status after 10 minutes; cancelling"
+              exit 1
+            fi
+            interval=$((interval * 3 / 2 > 30 ? 30 : interval * 3 / 2))
+          done
