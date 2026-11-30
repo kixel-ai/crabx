@@ -72,8 +72,8 @@ directory elsewhere); delete a launcher to uninstall it. A crate's other binarie
 launchers with `--bin`. A launcher's file name is the binary's in ASCII lowercase (`Mixed` installs
 `mixed`); the record keeps the binary's own spelling. It never overwrites a file it didn't
 install there, nor installs a name already installed in another directory. A launcher that runs
-another crate or binary, or one an earlier crabx recorded without a binary that its cached releases
-don't agree on, is never replaced; delete it first. A binary named `crabx` can't be a launcher. Bare
+another crate or binary, or one an earlier crabx recorded without a binary whose cached release, the one it
+would run, doesn't show the same binary, is never replaced; delete it first. A binary named `crabx` can't be a launcher. Bare
 `crabx install` also relinks Windows launchers to the crabx it installs; if one interrupted
 there leaves a launcher missing, repeat the command that installed it, with its `@VERSION`
 and options. On Windows it adds the directory to the user's `Path`; on Unix it only says when

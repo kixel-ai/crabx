@@ -449,7 +449,32 @@ fn legacy_launchers_are_replaced_only_when_they_run_the_same_binary() {
 	legacy(&temp, &["fixture"]);
 	refused(&temp, &["install", "fixture@1.4.0"], "a from fixture");
 
+	// Nor one its own attestation policy refuses: it ran the older attested release.
+	let (_dir, temp, root) = fresh();
+	release(&root, "fixture", "1.2.3", &["a"]);
+	release(&root, "fixture", "1.4.0", &["fixture"]);
+	let attested =
+		serde_json::json!({ "version": "1.2.3", "bins": ["a"], "source": "GitHub attestations (1) sha256:00" });
+	fs::write(root.join("1.2.3/record.json"), attested.to_string()).unwrap();
+	// A compiled fallback, which the ratchet admits but --require-attestation refuses.
+	let built = serde_json::json!({ "version": "1.4.0", "bins": ["fixture"], "source": "cargo install --locked" });
+	fs::write(root.join("1.4.0/record.json"), built.to_string()).unwrap();
+	let index = serde_json::json!({
+		"etag": null,
+		"checked": now,
+		"releases": [
+			{ "version": "1.4.0", "published": now - 2 * day },
+			{ "version": "1.2.3", "published": now - 3 * day },
+		],
+	});
+	fs::write(root.join("index.json"), index.to_string()).unwrap();
+	legacy(&temp, &["--require-attestation", "fixture"]);
+	refused(&temp, &["install", "fixture@1.4.0"], "a from fixture");
+
 	// Without an index, nothing says which release it ran.
+	let (_dir, temp, root) = fresh();
+	release(&root, "fixture", "1.4.0", &["fixture"]);
+	legacy(&temp, &["fixture"]);
 	fs::remove_file(root.join("index.json")).unwrap();
 	refused(
 		&temp,

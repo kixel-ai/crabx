@@ -213,6 +213,32 @@ fn check(dir: &Path, name: &str, path: &Path, krate: &str, bin: &str) -> Result<
 	Ok(())
 }
 
+/// The cached release a run of `spec` with `args` executes: the pinned one, else the newest the
+/// cached index allows at the delay, as `network::unpinned` chooses, and either way one the
+/// attestation policy admits.
+fn ran(cache: &cache::Cache, spec: &cli::Spec, args: &cli::Args) -> Result<Option<cache::Record>> {
+	let eligible = |record: &cache::Record| cache.ratchet.eligible(record, args.require_attestation);
+	if let Some(version) = &spec.version {
+		return Ok(match cache.load(version) {
+			Ok(Some(record)) if eligible(&record)? => Some(record),
+			_ => None,
+		});
+	}
+	let Some(index) = index::Index::load(cache)? else {
+		return Ok(None);
+	};
+	let age = args.minimum_release_age()?;
+	let mut installed = cache.installed()?;
+	// An older attested release beats a newer one the ratchet refuses, as in a run.
+	while let Some(version) = index.choose(&installed, age, std::time::SystemTime::now())?.installed {
+		match cache.load(&version) {
+			Ok(Some(record)) if eligible(&record)? => return Ok(Some(record)),
+			_ => installed.remove(&version),
+		};
+	}
+	Ok(None)
+}
+
 /// Whether two names are one crate, as crates.io sees them: case and `-` against `_` don't matter.
 fn same_crate(a: &str, b: &str) -> bool {
 	let normal = |name: &str| name.to_ascii_lowercase().replace('_', "-");
@@ -351,30 +377,12 @@ impl Launcher {
 			Some(bin) => Some(bin.clone()),
 			None => {
 				let cache = cache::Cache::new(&spec, args.mode())?;
-				// The release a run executes: the pinned one, else the newest installed one the
-				// cached index allows at the launcher's delay. Nothing else says what it ran.
-				let version = match &spec.version {
-					Some(version) => Some(version.clone()),
-					None => match index::Index::load(&cache)? {
-						Some(index) => {
-							index
-								.choose(
-									&cache.installed()?,
-									args.minimum_release_age()?,
-									std::time::SystemTime::now(),
-								)?
-								.installed
-						}
-						None => None,
-					},
-				};
-				// An unusable cache entry says nothing, so it counts as unknown.
-				version
-					.and_then(|version| cache.load(&version).ok().flatten())
-					.and_then(|record| {
-						let bin = record.binary(None, &spec.name).ok()?;
-						bin.strip_suffix(EXE).map(str::to_owned)
-					})
+				// The release a run executes, else nothing says what it ran. An unusable cache entry
+				// counts as nothing too.
+				ran(&cache, &spec, &args)?.and_then(|record| {
+					let bin = record.binary(None, &spec.name).ok()?;
+					bin.strip_suffix(EXE).map(str::to_owned)
+				})
 			}
 		};
 		Ok(Runs { krate: spec.name, bin })
