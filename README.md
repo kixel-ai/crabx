@@ -316,7 +316,8 @@ Develop in the Nix dev shell with `just ci`, and `just run <crate> [args]`.
 crate), then offline from its cache, and runs
 `cargo nextest run` on macOS and Windows and `install.ps1` on Windows. It packs the build's npm packages and, with
 `tests/install.sh`, runs `crabx install` from them and a crate's launcher from a new shell on Linux, macOS, and
-Windows. It also runs both installers with a named crate, and both documented install lines from crabx.kixel.me.
+Windows. It also runs both installers with a named crate, and both documented install lines from crabx.kixel.me. It also checks the locked
+dependency tree against new RustSec advisories with cargo-deny.
 
 A release is a PR that bumps `version` in `Cargo.toml`. Once it lands, `.github/workflows/release.yml`
 builds the commit on every target, publishes it to crates.io, runs [the pipeline](pipeline/README.md)
