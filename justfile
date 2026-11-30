@@ -4,7 +4,8 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list
 
-# Lint the runner, its local fork of binstalk's fetchers, the release scripts, the installer, the e2e script, the workflows, and the quest tree.
+# Lint the runner, its local fork of binstalk's fetchers, the release scripts, the installer, the e2e script, the workflows, the dependency tree, and the quest tree.
+# Queries no live database (only crates.io for crates not yet cached); nightly e2e.yml checks dependencies against new RustSec advisories.
 check:
     cargo clippy --locked --all-targets -- -D warnings
     cargo fmt --all --check
@@ -12,6 +13,10 @@ check:
     shellcheck install.sh tests/e2e.sh tests/install.sh
     shfmt -d install.sh tests/e2e.sh tests/install.sh
     actionlint
+    zizmor --offline --quiet .github
+    # cargo-deny reads every platform's manifests, which a host build never downloads.
+    cargo fetch --locked
+    cargo deny --locked --offline check licenses bans sources
     taplo format --check
     nixfmt --check flake.nix
     quest check
