@@ -1,4 +1,4 @@
-// Run with `node --test site/`: the form's workflow must be byte for byte what `crabx init` writes.
+// Run with `node --test site/link.test.mjs`: the form's workflow must be byte for byte what `crabx init` writes.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -41,4 +41,37 @@ test("refuses what crabx init refuses", () => {
 	assert.match(link.refusal({ private: false }, blocked), /not a directory/);
 	const dirs = [{ path: "Cargo.toml", type: "blob" }, { path: ".github", type: "tree" }, { path: ".github/workflows", type: "tree" }];
 	assert.equal(link.refusal({ private: false }, { truncated: false, tree: dirs }), "");
+});
+
+test("accepts owner/repo or its GitHub URL", () => {
+	const parse = (value) => {
+		const parsed = link.parseRepo(value);
+		return parsed && parsed.join("/");
+	};
+	for (const value of [
+		"kixel-ai/crabx",
+		" kixel-ai/crabx ",
+		"kixel-ai/crabx/",
+		"kixel-ai/crabx.git",
+		"https://github.com/kixel-ai/crabx",
+		"https://github.com/kixel-ai/crabx/",
+		"https://github.com/kixel-ai/crabx.git",
+		"HTTPS://GitHub.com/kixel-ai/crabx",
+	]) {
+		assert.equal(parse(value), "kixel-ai/crabx", value);
+	}
+	assert.equal(parse("o/r.rs"), "o/r.rs");
+	for (const value of [
+		"crabx",
+		"kixel-ai/crabx//",
+		"kixel-ai/crabx.git.git",
+		"kixel-ai/crabx/tree/main",
+		"http://github.com/kixel-ai/crabx",
+		"https://gitlab.com/kixel-ai/crabx",
+		"https://github.com/kixel-ai",
+		"github.com/kixel-ai/crabx",
+		"../crabx",
+	]) {
+		assert.equal(parse(value), null, value);
+	}
 });

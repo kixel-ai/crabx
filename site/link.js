@@ -14,6 +14,17 @@ function workflow(template, branch) {
 	return template.replace("BRANCH", () => quoted);
 }
 
+// The `[owner, repo]` a pasted `owner/repo` or GitHub URL names, or null when it names none.
+// Accepts an optional https://github.com/ prefix, trailing slash, and .git suffix.
+function parseRepo(value) {
+	let path = value.trim().replace(/^https:\/\/github\.com\//i, "").replace(/\/$/, "");
+	if (path.endsWith(".git")) path = path.slice(0, -".git".length);
+	const parts = path.split("/");
+	const [owner, repo] = parts;
+	if (parts.length !== 2 || !/^[\w-]+$/.test(owner) || !/^[\w.-]+$/.test(repo) || repo.endsWith(".git")) return null;
+	return parts;
+}
+
 const WORKFLOW_PATH = ".github/workflows/binaries.yml";
 
 // Why `crabx init` would refuse this repository, from its public metadata and recursive tree, or "" when it would not.

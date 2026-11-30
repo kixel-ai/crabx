@@ -10,7 +10,7 @@ use std::ffi::OsString;
 	version,
 	trailing_var_arg = true,
 	override_usage = "crabx [OPTIONS] <CRATE[@VERSION]> [ARGS]...",
-	after_help = "Commands:\n  crabx install [OPTIONS] [CRATE[@VERSION]]  Put crabx, or a launcher that runs CRATE, on PATH\n  crabx init                                 Write the release pipeline's caller workflow"
+	after_help = "Commands:\n  crabx install [OPTIONS] [CRATE[@VERSION]]  Put crabx, or a launcher that runs CRATE, on PATH\n  crabx init                                 Write the release pipeline's caller workflow\n\nEnvironment:\n  GH_TOKEN, GITHUB_TOKEN  Raise GitHub's API rate limit; sent only to api.github.com\n  CRABX_INSTALL_DIR       Where crabx install puts crabx and launchers [default: ~/.local/bin]\n\nReference: https://github.com/kixel-ai/crabx#readme"
 )]
 pub struct Args {
 	/// Compile with cargo install instead of downloading a binary.
