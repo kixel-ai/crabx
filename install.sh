@@ -113,17 +113,22 @@ trap 'exit 129' HUP
 echo "crabx install: downloading crabx $version for $target" >&2
 curl --proto '=https' --tlsv1.2 -fsSL "$url" -o "$temp/crabx.tgz" || fail "cannot download $url; crabx $version's binaries may not be released yet"
 tar -xzf "$temp/crabx.tgz" -C "$temp" "$name/crabx"
-mkdir -p "$dir"
-# Stage in $dir, so the final rename stays on one filesystem and a running crabx keeps its old file.
-staged=$(mktemp "$dir/.crabx.XXXXXX")
-mv "$temp/$name/crabx" "$staged"
-chmod 755 "$staged"
-mv "$staged" "$dir/crabx"
-staged=
-echo "crabx install: installed $dir/crabx" >&2
-case ":$PATH:" in
-    *":$dir:"*) ;;
-    *) echo "crabx install: add $dir to PATH to run crabx" >&2 ;;
+case $version in
+    0.0.* | 0.1.*)
+        mkdir -p "$dir"
+        # Stage in $dir, so the final rename stays on one filesystem and a running crabx keeps its old file.
+        staged=$(mktemp "$dir/.crabx.XXXXXX")
+        mv "$temp/$name/crabx" "$staged"
+        chmod 755 "$staged"
+        mv "$staged" "$dir/crabx"
+        staged=
+        echo "crabx install: installed $dir/crabx" >&2
+        case ":$PATH:" in
+            *":$dir:"*) ;;
+            *) echo "crabx install: add $dir to PATH to run crabx" >&2 ;;
+        esac
+        ;;
+    *) "$temp/$name/crabx" install || fail "crabx install failed" ;;
 esac
 # One crate at a time, as `crabx install` takes one, stopping at the first failure.
 for spec in "$@"; do
