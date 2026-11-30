@@ -26,7 +26,3 @@ Implementation notes:
 - In `src/launcher.rs`:
   - Persist `--no-build` in launcher args when passed to `crabx install --no-build ...` (just like `--require-attestation`), and reject installing a crate with no usable prebuilt binary under `--no-build` / `CRABX_NO_BUILD=1`.
 - Update `README.md` and add offline unit/integration tests in `src/cli.rs`, `tests/execute.rs`, and `tests/launcher.rs`.
-
-## Required
-
-- [binary-named-launchers](/quest/m0/binary-named-launchers.md) - touches `src/launcher.rs` install flow
