@@ -1,10 +1,10 @@
-// Enhancement only: without this script the install command still selects on click.
+// Enhancement only: without this script the tabs still switch and each command selects on click.
 
-// Copy the install command.
+// Copy the install command on the visible tab.
 const copy = document.querySelector(".copy");
-const command = copy.parentElement.querySelector(".sel");
 copy.hidden = false;
 copy.addEventListener("click", async () => {
+	const command = [...copy.parentElement.querySelectorAll(".sel")].find((sel) => sel.getClientRects().length > 0);
 	try {
 		await navigator.clipboard.writeText(command.textContent);
 		copy.textContent = "Copied";

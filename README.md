@@ -28,7 +28,7 @@ crabx moq-cli --help
 Install crabx once, from its release:
 
 ```sh
-npx @kixel/crabx@latest install
+npx @kixel/crabx@latest install crabx
 curl --proto '=https' --tlsv1.2 -fsSL https://crabx.kixel.me/install.sh | sh
 powershell -ExecutionPolicy Bypass -c "curl.exe --proto '=https' --tlsv1.2 -fsSL https://crabx.kixel.me/install.ps1 | Out-String | iex"
 npm install -g @kixel/crabx
@@ -93,8 +93,10 @@ Trust failures never fall back to compiling.
 ## Launchers
 
 `crabx install` puts crabx on PATH, in the installers' directory, copying itself there when it
-runs from elsewhere, such as npm's cache. `crabx install CRATE[@VERSION]...` also puts a launcher
-for each crate, named after the binary it resolves, there, so `rg --help` runs `crabx --bin rg ripgrep --help`:
+runs from elsewhere, such as npm's cache. `crabx` as a crate to install, alone or among others,
+does the same in its turn, and takes no version or options. `crabx install CRATE[@VERSION]...`
+also puts a launcher for each crate, named after the binary it resolves, there, so
+`rg --help` runs `crabx --bin rg ripgrep --help`:
 
 ```sh
 crabx install ripgrep moq-cli@0.14.16

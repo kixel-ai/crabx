@@ -76,9 +76,7 @@ pub fn args(name: &str, args: impl Iterator<Item = OsString>) -> Result<cli::Arg
 pub fn install(args: Vec<OsString>) -> Result<()> {
 	let dir = directory()?;
 	if args.is_empty() {
-		let _lock = Launcher::lock()?;
-		install_self(&dir)?;
-		return on_path(&dir);
+		return install_only_self(&dir);
 	}
 	let command = cli::Args::command()
 		.override_usage("crabx install [OPTIONS] [CRATE[@VERSION]]...")
@@ -112,21 +110,33 @@ pub fn install(args: Vec<OsString>) -> Result<()> {
 				"crabx install takes its options before the crates, so {krate:?} can't follow one; the launcher passes the arguments it is started with to the crate"
 			);
 			let spec = cli::Spec::parse(krate)?;
+			// crabx as a crate is the crabx that runs, which takes no version or options.
+			let own = spec.name.eq_ignore_ascii_case("crabx");
 			ensure!(
-				!spec.name.eq_ignore_ascii_case("crabx"),
-				"crabx is the runner's own name; `crabx install` installs crabx itself, and `crabx crabx@VERSION` runs a published crabx"
+				!own || (spec.version.is_none() && options.is_empty()),
+				"crabx as a crate to install takes no version or options: it puts this crabx on PATH, so install crabx apart from other crates, install another version with `npx @kixel/crabx@VERSION install`, or run one with `crabx crabx@VERSION`"
 			);
-			Ok(spec)
+			Ok((!own).then_some(spec))
 		})
 		.collect::<Result<Vec<_>>>()?;
 	for (index, (krate, spec)) in crates.iter().zip(&specs).enumerate() {
-		install_crate(&dir, &parsed, options, krate, spec)?;
+		match spec {
+			Some(spec) => install_crate(&dir, &parsed, options, krate, spec)?,
+			None => install_only_self(&dir)?,
+		}
 		// Once the first launcher exists, so an interrupted or failed later crate still leaves it usable.
-		if index == 0 {
+		if index == 0 && spec.is_some() {
 			on_path(&dir)?;
 		}
 	}
 	Ok(())
+}
+
+/// Put this crabx in `dir`, as bare `crabx install` does.
+fn install_only_self(dir: &Path) -> Result<()> {
+	let _lock = Launcher::lock()?;
+	install_self(dir)?;
+	on_path(dir)
 }
 
 /// Put a launcher in `dir` that runs `krate`, parsed as `spec`, with crabx's `options`.

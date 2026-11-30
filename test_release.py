@@ -114,14 +114,14 @@ class Plan(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "delete them"):
                 self.run_crate([("0.0.1", False)], bare)
 
-    def run_npm_plan(self, lagging):
-        """npm_plan's outputs when npm has 0.2.0 of every package and install resolves all but lagging."""
+    def run_npm_plan(self, lagging, newest="0.3.1"):
+        """npm_plan's outputs when crates.io's newest is newest, npm has it for every package, and install resolves all but lagging."""
 
         def fetch(url, accept="*/*", timeout=60):
             if url == r.INDEX:
-                return index(("0.1.0", False), ("0.2.0", False))
+                return index(("0.1.0", False), (newest, False))
             name = url.removeprefix(f"{r.NPM}/").replace("%2f", "/")
-            return json.dumps({"versions": {} if name in lagging else {"0.2.0": {}}}).encode()
+            return json.dumps({"versions": {} if name in lagging else {newest: {}}}).encode()
 
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp) / "out"
@@ -131,8 +131,11 @@ class Plan(unittest.TestCase):
 
     def test_npm_plan_publishes_until_npm_install_resolves_every_package(self):
         # A package npm lacks, or one it has but does not serve yet, needs the npm job, which waits.
-        self.assertEqual(self.run_npm_plan({"@kixel/crabx-win32-arm64"}), "version=0.2.0\npublish=true\ninstall=true\n")
-        self.assertEqual(self.run_npm_plan(set()), "version=0.2.0\npublish=false\ninstall=true\n")
+        self.assertEqual(self.run_npm_plan({"@kixel/crabx-win32-arm64"}), "version=0.3.1\npublish=true\ninstall=true\n")
+        self.assertEqual(self.run_npm_plan(set()), "version=0.3.1\npublish=false\ninstall=true\n")
+
+    def test_npm_plan_checks_install_from_the_first_version_that_installs_crabx_by_name(self):
+        self.assertEqual(self.run_npm_plan(set(), "0.3.0"), "version=0.3.0\npublish=false\ninstall=false\n")
 
     def test_missing_looks_up_the_version_npm_stores(self):
         # npm drops build metadata on publish, so 0.2.0+build-5 is stored as 0.2.0.

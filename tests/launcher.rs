@@ -113,9 +113,39 @@ fn launchers_pass_every_argument_and_refuse_other_files() {
 	assert!(output.status.success(), "{}", stderr(&output));
 	assert!(!stderr(&output).contains(&format!("installed {}\n", installed.display())));
 
-	for name in ["crabx", "CrabX@1.0.0"] {
+	// Unpinned and with no options, crabx as a crate is crabx itself, whatever its case.
+	fs::remove_file(&installed).unwrap();
+	for name in ["crabx", "CrabX"] {
 		let output = run(temp, crabx, &["install", name]);
-		assert!(stderr(&output).contains("`crabx crabx@VERSION`"), "{}", stderr(&output));
+		assert!(output.status.success(), "{}", stderr(&output));
+		assert_eq!(fs::read(&installed).unwrap(), fs::read(crabx).unwrap());
+	}
+	fs::remove_file(&installed).unwrap();
+	let output = run(temp, crabx, &["install", "crabx", "fixture@1.2.3", "crabx"]);
+	assert!(output.status.success(), "{}", stderr(&output));
+	assert_eq!(fs::read(&installed).unwrap(), fs::read(crabx).unwrap());
+	assert_eq!(recorded(temp, "fixture"), ["--bin=fixture", "fixture@1.2.3"]);
+	assert!(!records(temp).join("crabx.json").exists());
+	// In its turn, so a later crate's failure leaves crabx installed.
+	fs::remove_file(&installed).unwrap();
+	let output = run(temp, crabx, &["install", "crabx", "fixture@9.9.9"]);
+	assert!(!output.status.success());
+	assert_eq!(fs::read(&installed).unwrap(), fs::read(crabx).unwrap());
+	for args in [
+		&["crabx@1.0.0"][..],
+		&["CrabX@1.0.0"],
+		&["--bin", "x", "crabx"],
+		&["--build", "crabx"],
+		&["fixture@1.2.3", "crabx@1.0.0"],
+		&["--build", "fixture@1.2.3", "crabx"],
+	] {
+		let output = run(temp, crabx, &[&["install"][..], args].concat());
+		assert!(!output.status.success());
+		assert!(
+			stderr(&output).contains("crate to install takes no version or options"),
+			"{}",
+			stderr(&output)
+		);
 	}
 	let output = run(temp, crabx, &["--bin", "x", "install", "fixture"]);
 	assert!(
