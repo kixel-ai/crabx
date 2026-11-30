@@ -21,10 +21,25 @@ use binstalk_types::cargo_toml_binstall::{PkgMeta, Strategy};
 use semver::{Version, VersionReq};
 use std::{collections::BTreeSet, fs, path::Path, str::FromStr, sync::Arc, time::Duration};
 
+/// The cached `version` a run with `args` may execute: --no-build skips a source build, so the
+/// release is downloaded again in case a prebuilt binary has been published since.
+pub fn cached(cache: &Cache, version: &Version, args: &Args) -> Result<Option<Record>> {
+	Ok(match cache.load(version)? {
+		Some(record) if record.fallback() && args.no_build()?.is_some() => None,
+		record => record,
+	})
+}
+
+/// Whether a run with `args` may execute the cached `record`: one the attestation policy admits,
+/// and under --no-build no source build.
+pub fn usable(cache: &Cache, record: &Record, args: &Args) -> Result<bool> {
+	Ok(cache.ratchet.eligible(record, args.require_attestation)? && !(record.fallback() && args.no_build()?.is_some()))
+}
+
 /// Install exactly `name@version` into the cache, unless it is already there.
 pub async fn resolve(cache: &Cache, name: &str, version: &Version, args: &Args) -> Result<Record> {
 	let _lock = cache.lock()?;
-	if let Some(record) = cache.load(version)? {
+	if let Some(record) = cached(cache, version, args)? {
 		return Ok(record);
 	}
 	install(cache, name, version, args).await
@@ -51,16 +66,7 @@ async fn install(cache: &Cache, name: &str, version: &Version, args: &Args) -> R
 		Some(record) => record,
 		None => {
 			if !args.build {
-				// A source build carries no attestation, so it would slip past the requirement.
-				ensure!(
-					!args.require_attestation,
-					"no usable prebuilt release for {name}@{version} on {}, and --require-attestation refuses to compile it",
-					env!("TARGET")
-				);
-				eprintln!(
-					"crabx: no usable prebuilt release for {name}@{version} on {}; compiling it with cargo install",
-					env!("TARGET")
-				);
+				compile_fallback(name, version, args)?;
 			}
 			let mut record = build(stage.path(), name, version)?;
 			if !args.build {
@@ -85,6 +91,26 @@ async fn install(cache: &Cache, name: &str, version: &Version, args: &Args) -> R
 	// The rename moved the directory, so there is nothing left to clean up.
 	let _ = stage.keep();
 	Ok(record)
+}
+
+/// Announce compiling `name@version`, which has no usable prebuilt release, or refuse to when
+/// `args` forbid it.
+fn compile_fallback(name: &str, version: &Version, args: &Args) -> Result<()> {
+	let target = env!("TARGET");
+	// A source build carries no attestation, so it would slip past the requirement.
+	ensure!(
+		!args.require_attestation,
+		"no usable prebuilt release for {name}@{version} on {target}, and --require-attestation refuses to compile it"
+	);
+	if let Some(no_build) = args.no_build()? {
+		bail!(
+			"no usable prebuilt release for {name}@{version} on {target}, and {} refuses to compile it; {}",
+			no_build.name(),
+			crate::cli::NO_BUILD_RECOVERY
+		);
+	}
+	eprintln!("crabx: no usable prebuilt release for {name}@{version} on {target}; compiling it with cargo install");
+	Ok(())
 }
 
 struct Package<'a> {
@@ -578,6 +604,31 @@ fn host_targets() -> Vec<Vec<String>> {
 mod tests {
 	use super::*;
 	use crate::fetchers;
+
+	#[test]
+	fn no_build_refuses_the_fallback_naming_the_release_and_a_recovery() {
+		use clap::Parser;
+		let version = Version::new(1, 2, 3);
+		let fallback = |args: &[&str]| {
+			let args = Args::parse_from(["crabx"].iter().chain(args).chain(&["fixture"]));
+			compile_fallback("fixture", &version, &args).map_err(|error| error.to_string())
+		};
+		let error = fallback(&["--no-build"]).unwrap_err();
+		for expected in [
+			"fixture@1.2.3",
+			env!("TARGET"),
+			"--no-build refuses",
+			"CRABX_NO_BUILD unset",
+		] {
+			assert!(error.contains(expected), "{error}");
+		}
+		let error = fallback(&["--require-attestation", "--no-build"]).unwrap_err();
+		assert!(error.contains("--require-attestation refuses"), "{error}");
+		// Only the environment, which the binary's own tests set, distinguishes the default.
+		if std::env::var_os("CRABX_NO_BUILD").is_none() {
+			fallback(&[]).unwrap();
+		}
+	}
 
 	#[test]
 	fn every_name_tries_a_tier_before_the_next() {
