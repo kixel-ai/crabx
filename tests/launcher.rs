@@ -37,6 +37,7 @@ fn run(temp: &Path, program: &Path, args: &[&str]) -> Output {
 		.env("HTTPS_PROXY", "http://127.0.0.1:1")
 		.env_remove("CRABX_REFRESH")
 		.env_remove("CRABX_MINIMUM_RELEASE_AGE")
+		.env_remove("CRABX_NO_BUILD")
 		.output()
 		.unwrap()
 }
@@ -218,6 +219,31 @@ fn launchers_replay_require_attestation() {
 }
 
 #[test]
+fn launchers_replay_no_build() {
+	let temp = tempfile::tempdir().unwrap();
+	let temp = temp.path();
+	let root = setup(temp);
+	let crabx = Path::new(env!("CARGO_BIN_EXE_crabx"));
+	let output = run(temp, crabx, &["install", "--no-build", "fixture@1.2.3"]);
+	assert!(output.status.success(), "{}", stderr(&output));
+	assert_eq!(
+		recorded(temp, "fixture"),
+		["--bin=fixture", "--no-build", "fixture@1.2.3"]
+	);
+	assert_eq!(run(temp, &temp.join("bin/fixture"), &[]).status.code(), Some(37));
+	// Had the launcher dropped the flag, it would run this compiled fallback.
+	let fallback =
+		r#"{"version":"1.2.3","bins":["fixture"],"source":"cargo install --locked (no usable prebuilt release)"}"#;
+	fs::write(root.join("1.2.3/record.json"), fallback).unwrap();
+	assert_eq!(run(temp, &temp.join("bin/fixture"), &[]).status.code(), Some(1));
+	// And an install under --no-build refuses one too, rather than linking it.
+	fs::remove_file(temp.join("bin/fixture")).unwrap();
+	let output = run(temp, crabx, &["install", "--no-build", "fixture@1.2.3"]);
+	assert_eq!(output.status.code(), Some(1));
+	assert!(!temp.join("bin/fixture").exists());
+}
+
+#[test]
 fn a_launchers_refresh_runs_no_crate() {
 	let temp = tempfile::tempdir().unwrap();
 	let temp = temp.path();
@@ -234,6 +260,7 @@ fn a_launchers_refresh_runs_no_crate() {
 		.env("HTTPS_PROXY", format!("http://{address}"))
 		.env_remove("CRABX_REFRESH")
 		.env_remove("CRABX_MINIMUM_RELEASE_AGE")
+		.env_remove("CRABX_NO_BUILD")
 		.output()
 		.unwrap();
 	assert!(output.status.success(), "{}", stderr(&output));
@@ -272,6 +299,7 @@ fn a_launchers_refresh_runs_no_crate() {
 		.env("HTTPS_PROXY", format!("http://{address}"))
 		.env_remove("CRABX_REFRESH")
 		.env_remove("CRABX_MINIMUM_RELEASE_AGE")
+		.env_remove("CRABX_NO_BUILD")
 		.output()
 		.unwrap();
 	assert_eq!(output.status.code(), Some(37), "{}", stderr(&output));
@@ -544,6 +572,7 @@ fn install_several_then_list_and_uninstall() {
 		crabx,
 		&[
 			"install",
+			"--no-build",
 			"--minimum-release-age",
 			"0s",
 			"second@1.0.0",
@@ -553,18 +582,30 @@ fn install_several_then_list_and_uninstall() {
 	assert!(output.status.success(), "{}", stderr(&output));
 	assert_eq!(
 		recorded(temp, "fixture"),
-		["--bin=fixture", "--minimum-release-age", "0s", "fixture@1.2.3"]
+		[
+			"--bin=fixture",
+			"--no-build",
+			"--minimum-release-age",
+			"0s",
+			"fixture@1.2.3"
+		]
 	);
 	assert_eq!(
 		recorded(temp, "second"),
-		["--bin=second", "--minimum-release-age", "0s", "second@1.0.0"]
+		[
+			"--bin=second",
+			"--no-build",
+			"--minimum-release-age",
+			"0s",
+			"second@1.0.0"
+		]
 	);
 	assert_eq!(run(temp, &bin.join("second"), &[]).status.code(), Some(37));
 	assert_eq!(
 		list(),
 		format!(
-			"fixture  {}  crabx --bin=fixture --minimum-release-age 0s fixture@1.2.3\n\
-			 second  {}  crabx --bin=second --minimum-release-age 0s second@1.0.0\n",
+			"fixture  {}  crabx --bin=fixture --no-build --minimum-release-age 0s fixture@1.2.3\n\
+			 second  {}  crabx --bin=second --no-build --minimum-release-age 0s second@1.0.0\n",
 			bin.join("fixture").display(),
 			bin.join("second").display()
 		)
@@ -674,15 +715,8 @@ fn install_notes_an_age_the_launcher_wont_keep() {
 		)),
 		"{output}"
 	);
-	assert!(output.contains("`crabx install fixture@1.2.3`"), "{output}");
-	// Either suggestion keeps the install's options.
-	let output = install(Some("0s"), &["--bin", "fixture", "fixture"]);
 	assert!(
-		output.contains("`crabx install --bin fixture fixture@1.2.3`"),
-		"{output}"
-	);
-	assert!(
-		output.contains("`crabx install --minimum-release-age 0s --bin fixture fixture`"),
+		output.contains("repeat this install with fixture@1.2.3 as the crate, or add --minimum-release-age 0s."),
 		"{output}"
 	);
 	// The flag is recorded, and a pin ignores the delay.

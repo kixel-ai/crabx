@@ -46,6 +46,7 @@ fn start(refresh: bool) -> Result<()> {
 		let options = args.build
 			|| args.allow_quickinstall
 			|| args.require_attestation
+			|| args.no_build
 			|| args.bin.is_some()
 			|| args.minimum_release_age.is_some();
 		anyhow::ensure!(
@@ -79,6 +80,7 @@ fn run(args: cli::Args, refresh: bool) -> Result<()> {
 	let spec = cli::Spec::parse(krate)?;
 	// Checked on pinned runs too, which ignore it, so a malformed value never passes silently.
 	let age = args.minimum_release_age()?;
+	args.no_build()?;
 	let cache = cache::Cache::new(&spec, args.mode())?;
 	if refresh {
 		anyhow::ensure!(spec.version.is_none(), "only unpinned crates can refresh");
@@ -87,7 +89,7 @@ fn run(args: cli::Args, refresh: bool) -> Result<()> {
 	}
 	let record = match &spec.version {
 		// A pin reads no index and, once cached, makes no request.
-		Some(version) => match cache.load(version)? {
+		Some(version) => match install::cached(&cache, version, &args)? {
 			Some(record) => record,
 			None => network::runtime()?.block_on(install::resolve(&cache, &spec.name, version, &args))?,
 		},

@@ -141,6 +141,7 @@ fn install_crate(dir: &Path, parsed: &cli::Args, options: &[String], krate: &str
 	}
 	// A typo, a crate with no usable release, or an ambiguous binary fails now, not on the first run.
 	let age = parsed.minimum_release_age()?;
+	parsed.no_build()?;
 	let cache = cache::Cache::new(spec, parsed.mode())?;
 	// Whether CRABX_MINIMUM_RELEASE_AGE, which the launcher won't keep, allowed a release younger than
 	// the default, as the index that chose it records.
@@ -207,18 +208,12 @@ fn install_crate(dir: &Path, parsed: &cli::Args, options: &[String], krate: &str
 		);
 	}
 	if young {
-		let (name, version) = (&spec.name, &record.version);
-		// The install's own options, so following either keeps what the launcher runs and how.
-		let options = options
-			.iter()
-			.map(|option| format!("{} ", quote(option)))
-			.collect::<String>();
+		let (name, version, default) = (&spec.name, &record.version, index::MinimumAge::DEFAULT);
+		// In words, not a command to paste, since no one quoting suits every shell.
 		eprintln!(
 			"crabx install: CRABX_MINIMUM_RELEASE_AGE={age} chose {name}@{version}, which is younger than the default \
-			 {}; the launcher keeps no environment variables, so a run without it skips releases that young. Pin \
-			 it with `crabx install {options}{name}@{version}`, or keep the delay with `crabx install \
-			 --minimum-release-age {age} {options}{krate}`.",
-			index::MinimumAge::DEFAULT,
+			 {default}; the launcher keeps no environment variables, so a run without it skips releases that young. To \
+			 keep it, repeat this install with {name}@{version} as the crate, or add --minimum-release-age {age}."
 		);
 	}
 	Ok(())
@@ -361,7 +356,7 @@ fn check(dir: &Path, name: &str, path: &Path, krate: &str, bin: &str) -> Result<
 /// cached index allows at the delay, as `network::unpinned` chooses, and either way one the
 /// attestation policy admits.
 fn ran(cache: &cache::Cache, spec: &cli::Spec, args: &cli::Args) -> Result<Option<cache::Record>> {
-	let eligible = |record: &cache::Record| cache.ratchet.eligible(record, args.require_attestation);
+	let eligible = |record: &cache::Record| install::usable(cache, record, args);
 	if let Some(version) = &spec.version {
 		return Ok(match cache.load(version) {
 			Ok(Some(record)) if eligible(&record)? => Some(record),

@@ -26,6 +26,7 @@ fn crabx(temp: &Path) -> Command {
 		.env("HOME", temp)
 		.env("XDG_CACHE_HOME", cache(temp))
 		.env_remove("CRABX_MINIMUM_RELEASE_AGE")
+		.env_remove("CRABX_NO_BUILD")
 		// Cargo sets CARGO for tests; the developer's CARGO_HOME would escape HOME.
 		.env_remove("CARGO")
 		.env_remove("CARGO_HOME")
@@ -353,6 +354,53 @@ fn index(root: &Path, releases: &[(&str, Option<u64>)]) {
 		serde_json::to_vec(&serde_json::json!({ "etag": null, "checked": now, "releases": releases })).unwrap(),
 	)
 	.unwrap();
+}
+
+#[test]
+fn no_build_never_runs_a_compiled_fallback_and_rejects_malformed_settings() {
+	let temp = tempfile::tempdir().unwrap();
+	let root = setup(temp.path(), "fixture");
+	fs::write(
+		root.join("1.2.3/record.json"),
+		r#"{"version":"1.2.3","bins":["tool"],"source":"cargo install --locked (no usable prebuilt release)"}"#,
+	)
+	.unwrap();
+	let run = |args: &[&str], env: Option<&str>| {
+		let mut command = crabx(temp.path());
+		command
+			.args(args)
+			.env("CARGO", "must-not-run")
+			.env("PATH", "")
+			.env("HTTPS_PROXY", "http://127.0.0.1:1");
+		if let Some(env) = env {
+			command.env("CRABX_NO_BUILD", env);
+		}
+		let output = command.output().unwrap();
+		(
+			output.status.code(),
+			String::from_utf8_lossy(&output.stderr).into_owned(),
+		)
+	};
+	assert_eq!(run(&["fixture@1.2.3"], None).0, Some(37));
+	assert_eq!(run(&["fixture@1.2.3"], Some("0")).0, Some(37));
+	// The cached build is skipped for a fresh download, which fails offline instead of compiling.
+	for (args, env) in [
+		(&["--no-build", "fixture@1.2.3"][..], None),
+		(&["fixture@1.2.3"], Some("1")),
+	] {
+		let (code, stderr) = run(args, env);
+		assert_eq!(code, Some(1), "{stderr}");
+		assert!(!stderr.contains("compiling"), "{stderr}");
+	}
+	let (code, stderr) = run(&["fixture@1.2.3"], Some("yes"));
+	assert_eq!(code, Some(1));
+	assert!(stderr.contains("invalid CRABX_NO_BUILD"), "{stderr}");
+	let (code, stderr) = run(&["--build", "fixture@1.2.3"], Some("true"));
+	assert_eq!(code, Some(1));
+	assert!(stderr.contains("unset CRABX_NO_BUILD"), "{stderr}");
+	let (code, stderr) = run(&["--no-build", "install"], None);
+	assert_eq!(code, Some(1));
+	assert!(stderr.contains("crabx's options can't come before install"), "{stderr}");
 }
 
 #[test]
