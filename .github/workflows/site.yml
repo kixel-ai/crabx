@@ -60,6 +60,14 @@ jobs:
           set -euo pipefail
           api="repos/$GITHUB_REPOSITORY/pages/deployments"
 
+          # Any exit after the deployment exists and before it reaches a final status (a
+          # timeout, or a run cancelled by a newer push under cancel-in-progress) cancels it
+          # rather than leaving it pending behind a newer one.
+          id=
+          final=
+          trap '[[ -z $id || -n $final ]] || gh api -X POST "$api/$id/cancel" >/dev/null' EXIT
+          trap 'exit 1' INT TERM
+
           # The OIDC token with the default audience, as deploy-pages' core.getIDToken() requests.
           oidc=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er .value)
@@ -70,25 +78,31 @@ jobs:
             '{artifact_id: $artifact_id, pages_build_version: $sha, oidc_token: env.OIDC}' |
             gh api -X POST "$api" --input -)
           unset oidc
-          id=$(jq -er .id <<<"$deployment")
-          jq -er '"page_url=\(.page_url)"' <<<"$deployment" >>"$GITHUB_OUTPUT"
+          id=$(jq -er '.id // empty' <<<"$deployment")
+          jq -er '.page_url // empty | "page_url=\(.)"' <<<"$deployment" >>"$GITHUB_OUTPUT"
           echo "Created Pages deployment $id of artifact $ARTIFACT_ID"
-
-          # Any exit before a final status (a timeout, a failed poll, or a run cancelled by a
-          # newer push under cancel-in-progress) cancels the deployment rather than leaving it
-          # pending behind a newer one.
-          final=
-          trap '[[ -n $final ]] || gh api -X POST "$api/$id/cancel" >/dev/null' EXIT
-          trap 'exit 1' INT TERM
 
           # Polls as deploy-pages does: 5s growing 1.5x to 30s, giving up after 10 minutes.
           deadline=$((SECONDS + 600))
           interval=5
+          status="not yet polled"
           while true; do
+            remaining=$((deadline - SECONDS))
+            if ((remaining <= 0)); then
+              echo "::error::Pages deployment $id still $status after 10 minutes; cancelling"
+              exit 1
+            fi
             # In the background so a cancellation's signal interrupts the wait.
-            sleep "$interval" &
+            sleep $((interval < remaining ? interval : remaining)) &
             wait $!
-            status=$(gh api "$api/$id" --jq .status)
+            interval=$((interval * 3 / 2 > 30 ? 30 : interval * 3 / 2))
+            # A failed status request (a 5xx, or a 404 before the new deployment is readable)
+            # says nothing about the deployment, so polling continues until the deadline.
+            if ! status=$(gh api "$api/$id" --jq .status); then
+              status="unknown (status request failed)"
+              echo "::warning::Pages deployment $id status request failed; polling again"
+              continue
+            fi
             case "$status" in
               succeed)
                 final=1
@@ -104,9 +118,4 @@ jobs:
             # Every other status, including deployment_attempt_error which Pages retries itself,
             # is still in progress.
             echo "Status: $status"
-            if ((SECONDS >= deadline)); then
-              echo "::error::Pages deployment $id still $status after 10 minutes; cancelling"
-              exit 1
-            fi
-            interval=$((interval * 3 / 2 > 30 ? 30 : interval * 3 / 2))
           done
