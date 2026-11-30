@@ -106,7 +106,7 @@ fn compile_fallback(name: &str, version: &Version, args: &Args) -> Result<()> {
 		bail!(
 			"no usable prebuilt release for {name}@{version} on {target}, and {} refuses to compile it; {}",
 			no_build.name(),
-			no_build.recovery()
+			crate::cli::NO_BUILD_RECOVERY
 		);
 	}
 	eprintln!("crabx: no usable prebuilt release for {name}@{version} on {target}; compiling it with cargo install");
@@ -618,7 +618,7 @@ mod tests {
 			"fixture@1.2.3",
 			env!("TARGET"),
 			"--no-build refuses",
-			"pass --build instead",
+			"CRABX_NO_BUILD unset",
 		] {
 			assert!(error.contains(expected), "{error}");
 		}

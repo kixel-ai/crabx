@@ -75,20 +75,16 @@ impl NoBuild {
 			Self::Env => "CRABX_NO_BUILD",
 		}
 	}
-
-	/// How to compile the release anyway.
-	pub fn recovery(self) -> &'static str {
-		match self {
-			Self::Flag => "pass --build instead of --no-build to compile it",
-			// --build conflicts with CRABX_NO_BUILD=1, so the variable has to go first.
-			Self::Env => "unset CRABX_NO_BUILD (or set it to 0) and pass --build without --no-build to compile it",
-		}
-	}
 }
 
+/// How to compile a release that --no-build refused. One text for both sources, since a refresh's
+/// saved error can reach a run that refuses through the other one, and --build conflicts with both.
+pub const NO_BUILD_RECOVERY: &str =
+	"to compile it, pass --build without --no-build, with CRABX_NO_BUILD unset or set to 0";
+
 impl Args {
-	/// Whether, and why, a release with no usable prebuilt binary fails instead of compiling: the
-	/// flag, else `CRABX_NO_BUILD`.
+	/// Whether, and why, a release with no usable prebuilt binary fails instead of compiling:
+	/// `CRABX_NO_BUILD`, else the flag.
 	pub fn no_build(&self) -> Result<Option<NoBuild>> {
 		self.no_build_from(std::env::var("CRABX_NO_BUILD"))
 	}
@@ -109,7 +105,6 @@ impl Args {
 			!(set && self.build),
 			"--build compiles, which CRABX_NO_BUILD refuses; unset CRABX_NO_BUILD (or set it to 0) to use --build"
 		);
-		// The variable outranks the flag, since only its recovery also clears the flag's.
 		Ok(if set {
 			Some(NoBuild::Env)
 		} else if self.no_build {
@@ -183,7 +178,6 @@ mod tests {
 		let build = parse(&["--build"]).unwrap();
 		let set = |value: &str| Ok(value.to_owned());
 		assert_eq!(flag.no_build_from(set("0")).unwrap(), Some(NoBuild::Flag));
-		// Both set, as in a refresh the variable started: the recovery has to clear the variable.
 		assert_eq!(flag.no_build_from(set("1")).unwrap(), Some(NoBuild::Env));
 		assert!(flag.no_build_from(set("junk")).is_err());
 		assert_eq!(default.no_build_from(Err(VarError::NotPresent)).unwrap(), None);
