@@ -10,7 +10,7 @@ use std::ffi::OsString;
 	version,
 	trailing_var_arg = true,
 	override_usage = "crabx [OPTIONS] <CRATE[@VERSION]> [ARGS]...",
-	after_help = "Commands:\n  crabx install [OPTIONS] [CRATE[@VERSION]]  Put crabx, or a launcher that runs CRATE, on PATH\n  crabx init                                 Write the release pipeline's caller workflow\n\nEnvironment:\n  GH_TOKEN, GITHUB_TOKEN  Raise GitHub's API rate limit; crabx sends them only to api.github.com,\n                          but the program it runs inherits them\n  CRABX_INSTALL_DIR       Where crabx install puts crabx and launchers [default: ~/.local/bin]\n\nReference: https://github.com/kixel-ai/crabx#readme"
+	after_help = "Commands:\n  crabx install [OPTIONS] [CRATE[@VERSION]]...  Put crabx, and a launcher for each CRATE, on PATH\n  crabx list                                    List the launchers crabx install recorded\n  crabx uninstall <NAME>...                     Delete launchers crabx install put on PATH\n  crabx init                                    Write the release pipeline's caller workflow\n\nEnvironment:\n  GH_TOKEN, GITHUB_TOKEN  Raise GitHub's API rate limit; crabx sends them only to api.github.com,\n                          but the program it runs inherits them\n  CRABX_INSTALL_DIR       Where crabx install puts crabx and launchers [default: ~/.local/bin]\n\nReference: https://github.com/kixel-ai/crabx#readme"
 )]
 pub struct Args {
 	/// Compile with cargo install instead of downloading a binary.
@@ -56,6 +56,29 @@ impl Args {
 			Err(_) => bail!("CRABX_MINIMUM_RELEASE_AGE is not UTF-8"),
 		}
 	}
+}
+
+/// Write the release pipeline's caller workflow, .github/workflows/binaries.yml, into this git
+/// repository.
+#[derive(Debug, Parser)]
+#[command(name = "crabx init", after_help = "Run a crate named init as `crabx init@VERSION`.")]
+pub struct Init {}
+
+/// List the launchers `crabx install` recorded: each one's name, file, and the crabx arguments it runs.
+#[derive(Debug, Parser)]
+#[command(name = "crabx list", after_help = "Run a crate named list as `crabx list@VERSION`.")]
+pub struct List {}
+
+/// Delete launchers `crabx install` put on PATH, and their records.
+#[derive(Debug, Parser)]
+#[command(
+	name = "crabx uninstall",
+	after_help = "Run a crate named uninstall as `crabx uninstall@VERSION`."
+)]
+pub struct Uninstall {
+	/// A launcher's name, as `crabx list` shows it.
+	#[arg(value_name = "NAME", required = true)]
+	pub names: Vec<String>,
 }
 
 pub struct Spec {

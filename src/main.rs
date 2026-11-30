@@ -19,7 +19,7 @@ mod trust;
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use std::{path::PathBuf, process::Command, time::SystemTime};
+use std::{ffi::OsString, path::PathBuf, process::Command, time::SystemTime};
 
 fn main() {
 	let refresh = std::env::var_os(launcher::REFRESH).is_some();
@@ -37,26 +37,35 @@ fn start(refresh: bool) -> Result<()> {
 		return run(launcher::args(&name, std::env::args_os().skip(1))?, false);
 	}
 	let args = cli::Args::parse();
-	// crabx's own commands; `init@VERSION` and `install@VERSION` still run the crates so named.
+	// crabx's own commands; `init@VERSION` and the like still run the crates so named.
 	let command = args.command.first().and_then(|arg| arg.to_str()).unwrap_or_default();
-	let options = args.build
-		|| args.allow_quickinstall
-		|| args.require_attestation
-		|| args.bin.is_some()
-		|| args.minimum_release_age.is_some();
-	if !refresh && command.eq_ignore_ascii_case("init") {
-		anyhow::ensure!(
-			args.command.len() == 1 && !options,
-			"crabx init takes no options or arguments; run the crate named init as init@VERSION"
-		);
-		return init::run();
-	}
-	if !refresh && command.eq_ignore_ascii_case("install") {
+	let reserved = ["init", "install", "list", "uninstall"]
+		.into_iter()
+		.find(|name| command.eq_ignore_ascii_case(name));
+	if !refresh && let Some(name) = reserved {
+		let options = args.build
+			|| args.allow_quickinstall
+			|| args.require_attestation
+			|| args.bin.is_some()
+			|| args.minimum_release_age.is_some();
 		anyhow::ensure!(
 			!options,
-			"crabx install takes its options after install; run the crate named install as install@VERSION"
+			"crabx {name} takes its options after {name}; run the crate named {name} as {name}@VERSION"
 		);
-		return launcher::install(args.command.into_iter().skip(1).collect());
+		let rest = args.command.into_iter().skip(1);
+		let argv = |rest| std::iter::once(OsString::from(format!("crabx {name}"))).chain(rest);
+		return match name {
+			"init" => {
+				cli::Init::parse_from(argv(rest));
+				init::run()
+			}
+			"install" => launcher::install(rest.collect()),
+			"list" => {
+				cli::List::parse_from(argv(rest));
+				launcher::list()
+			}
+			_ => launcher::uninstall(cli::Uninstall::parse_from(argv(rest)).names),
+		};
 	}
 	run(args, refresh)
 }

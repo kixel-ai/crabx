@@ -91,23 +91,30 @@ Trust failures never fall back to compiling.
 ## Launchers
 
 `crabx install` puts crabx on PATH, in the installers' directory, copying itself there when it
-runs from elsewhere, such as npm's cache. `crabx install CRATE[@VERSION]` also puts a launcher
-named after the binary it resolves there, so `rg --help` runs `crabx --bin rg ripgrep --help`:
+runs from elsewhere, such as npm's cache. `crabx install CRATE[@VERSION]...` also puts a launcher
+for each crate, named after the binary it resolves, there, so `rg --help` runs `crabx --bin rg ripgrep --help`:
 
 ```sh
-crabx install ripgrep
-crabx install moq-cli@0.14.16
+crabx install ripgrep moq-cli@0.14.16
 crabx install --bin moq-relay moq-relay
+crabx list
+crabx uninstall rg
 ```
 
 A launcher is a symlink to crabx on Unix and a hard link to `crabx.exe` on Windows, which crabx
 recognizes by the name it was started under. It passes every argument to the crate, so an
 unpinned launcher updates as `crabx CRATE` does, and a pinned one stays at its version.
-Options go after `install` and before the crate. Installing resolves the crate, its release
+Options go after `install` and before the crates, and apply to each; `--bin` takes one crate.
+Every crate is checked for a well-formed name first, then each installs in order, stopping at the
+first that fails. Installing resolves the crate, its release
 and attestation, and its binary at once, so a typo or a crate with no usable release fails
 then rather than on its first run. crabx records each launcher, with its version, options, and the binary
 it resolved, so a later release can't change what the launcher runs, under its state directory (`~/.local/state/crabx` on Linux, the local application data
-directory elsewhere); delete a launcher to uninstall it. A crate's other binaries get their own
+directory elsewhere). `crabx list` prints each recorded launcher's name, file, and the crabx
+arguments it runs, noting one whose file is missing or was replaced by another program.
+`crabx uninstall NAME...` deletes those launchers and their records, refusing an unknown name
+before deleting any, forgetting one whose file is already gone, and leaving a file that isn't
+crabx's launcher in place; deleting a launcher's file also uninstalls it. A crate's other binaries get their own
 launchers with `--bin`. A launcher's file name is the binary's in ASCII lowercase (`Mixed` installs
 `mixed`); the record keeps the binary's own spelling. It never overwrites a file it didn't
 install there, nor installs a name already installed in another directory. A launcher that runs
@@ -118,12 +125,13 @@ there leaves a launcher missing, repeat the command that installed it, with its 
 and options. On Windows it adds the directory to the user's `Path`; on Unix it only says when
 PATH lacks it, so add the directory to PATH yourself before running `crabx` or a launcher by
 name. Run a crate named
-`install` as `crabx install@VERSION`.
+`install`, `list`, or `uninstall` as `crabx install@VERSION` and so on.
 
 ## Options and environment variables
 
 Options go before the crate, or for `crabx install`, after `install` and before the crate.
-`crabx --help` and `crabx install --help` list them.
+`crabx --help` and `crabx install --help` list them; `crabx init`, `crabx list`, and
+`crabx uninstall` take `--help` alone.
 
 | Option or variable | Effect |
 | --- | --- |
@@ -239,7 +247,9 @@ hours ago, by the `pubtime` crates.io's sparse index records, never a prerelease
 hijacked release is usually yanked within hours, so the delay keeps most of them from ever
 running. `--minimum-release-age DURATION` or `CRABX_MINIMUM_RELEASE_AGE` changes the
 delay, as a whole number of `s`, `m`, `h`, `d`, or `w`, such as `7d`; `0s` turns it off.
-A pinned `crate@version` ignores it. When no release is old enough, crabx names the newest
+A pinned `crate@version` ignores it. A launcher keeps `--minimum-release-age` but not the
+variable, so `crabx install` notes when the variable let an unpinned crate resolve a release
+younger than the default. When no release is old enough, crabx names the newest
 and when it qualifies; pin it or pass `--minimum-release-age 0s` to run it sooner. A
 release whose index entry has no `pubtime` is an error, not old enough.
 
@@ -281,7 +291,7 @@ five-minute total timeout and a 30-second read timeout.
 `crabx init`, run in a public crate repository, writes the caller of
 [crabx's release pipeline](pipeline/README.md) to
 `.github/workflows/binaries.yml`, pinned to its current release, so each crates.io
-version gets attested binaries crabx runs. It takes no options, reads origin's
+version gets attested binaries crabx runs. It takes no options but `--help`, reads origin's
 default branch from git, and never overwrites a different existing file. Run a crate
 named `init` as `crabx init@VERSION`.
 
