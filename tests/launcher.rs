@@ -280,3 +280,222 @@ fn proxy() -> (std::net::SocketAddr, std::sync::mpsc::Receiver<String>) {
 	});
 	(address, receiver)
 }
+
+/// Cache `krate@version` beside `root`'s crate, with `bins` as copies of the fixture program.
+fn release(root: &Path, krate: &str, version: &str, bins: &[&str]) {
+	// Compiled once by `setup`, and kept aside so rewriting its own release can't copy it onto itself.
+	let program = root.join("fixture-program");
+	if !program.exists() {
+		fs::copy(root.join("1.2.3/bin/fixture"), &program).unwrap();
+	}
+	let dir = root.parent().unwrap().join(krate).join(version);
+	fs::create_dir_all(dir.join("bin")).unwrap();
+	for bin in bins {
+		fs::copy(&program, dir.join("bin").join(bin)).unwrap();
+	}
+	let record = serde_json::json!({ "version": version, "bins": bins, "source": "fixture" });
+	fs::write(dir.join("record.json"), record.to_string()).unwrap();
+}
+
+/// The crabx arguments `name`'s launcher record holds.
+fn recorded(temp: &Path, name: &str) -> Vec<String> {
+	let record = fs::read(records(temp).join(format!("{name}.json"))).unwrap();
+	let record: serde_json::Value = serde_json::from_slice(&record).unwrap();
+	serde_json::from_value(record["args"].clone()).unwrap()
+}
+
+#[test]
+fn launchers_are_named_after_their_binaries() {
+	let dir = tempfile::tempdir().unwrap();
+	let temp = &fs::canonicalize(dir.path()).unwrap();
+	let root = setup(temp);
+	release(&root, "fixture", "1.2.3", &["fixture", "7tool", "Mixed", "Crabx"]);
+	release(&root, "hyphens", "1.0.0", &["--help"]);
+	let crabx = Path::new(env!("CARGO_BIN_EXE_crabx"));
+	let bin = temp.join("bin");
+
+	// The binary the crate's name selects, which the record pins so a later release can't change it.
+	let output = run(temp, crabx, &["install", "fixture@1.2.3"]);
+	assert!(output.status.success(), "{}", stderr(&output));
+	assert!(
+		stderr(&output).contains(&format!(
+			"installed {}, which runs fixture from fixture@1.2.3 through crabx",
+			bin.join("fixture").display()
+		)),
+		"{}",
+		stderr(&output)
+	);
+	assert_eq!(recorded(temp, "fixture"), ["--bin=fixture", "fixture@1.2.3"]);
+
+	// Other binaries of one crate get their own launchers, whatever their names start with.
+	for (name, launcher) in [("7tool", "7tool"), ("Mixed", "mixed")] {
+		let output = run(temp, crabx, &["install", "--bin", name, "fixture@1.2.3"]);
+		assert!(output.status.success(), "{}", stderr(&output));
+		assert_eq!(recorded(temp, launcher), ["--bin", name, "fixture@1.2.3"]);
+		let output = run(temp, &bin.join(launcher), &["x"]);
+		assert_eq!(output.status.code(), Some(37), "{}", stderr(&output));
+	}
+
+	// A binary name of hyphens stays the option's value when the crate implies it.
+	let output = run(temp, crabx, &["install", "hyphens@1.0.0"]);
+	assert!(output.status.success(), "{}", stderr(&output));
+	assert_eq!(run(temp, &bin.join("--help"), &["x"]).status.code(), Some(37));
+
+	// Reinstalling the same binary is allowed.
+	let output = run(temp, crabx, &["install", "--bin", "7tool", "fixture@1.2.3"]);
+	assert!(output.status.success(), "{}", stderr(&output));
+
+	// crabx never installs over itself, whatever the binary's case.
+	let output = run(temp, crabx, &["install", "--bin", "Crabx", "fixture@1.2.3"]);
+	assert!(stderr(&output).contains("can't be named crabx"), "{}", stderr(&output));
+	assert_eq!(fs::read(bin.join("crabx")).unwrap(), fs::read(crabx).unwrap());
+}
+
+#[test]
+fn launchers_never_replace_another_crates_or_binary() {
+	let dir = tempfile::tempdir().unwrap();
+	let temp = &fs::canonicalize(dir.path()).unwrap();
+	let root = setup(temp);
+	release(&root, "other", "1.0.0", &["fixture"]);
+	let crabx = Path::new(env!("CARGO_BIN_EXE_crabx"));
+	let output = run(temp, crabx, &["install", "fixture@1.2.3"]);
+	assert!(output.status.success(), "{}", stderr(&output));
+
+	// Another crate's binary of the same name, found after resolving or, with --bin, before.
+	for args in [
+		&["install", "other@1.0.0"][..],
+		&["install", "--bin", "fixture", "other@1.0.0"],
+	] {
+		let output = run(temp, crabx, args);
+		assert_eq!(output.status.code(), Some(1));
+		assert!(
+			stderr(&output).contains(&format!(
+				"{} already runs fixture from fixture; delete it",
+				temp.join("bin/fixture").display()
+			)),
+			"{}",
+			stderr(&output)
+		);
+	}
+	assert_eq!(recorded(temp, "fixture"), ["--bin=fixture", "fixture@1.2.3"]);
+}
+
+/// Record a launcher as 0.2.x did, which names no binary unless `--bin` was passed.
+fn legacy(temp: &Path, args: &[&str]) {
+	let bin = temp.join("bin");
+	fs::create_dir_all(&bin).unwrap();
+	let _ = fs::remove_file(bin.join("fixture"));
+	std::os::unix::fs::symlink("crabx", bin.join("fixture")).unwrap();
+	fs::create_dir_all(records(temp)).unwrap();
+	let record = serde_json::json!({ "path": bin.join("fixture"), "args": args });
+	fs::write(records(temp).join("fixture.json"), record.to_string()).unwrap();
+}
+
+#[test]
+fn legacy_launchers_are_replaced_only_when_they_run_the_same_binary() {
+	let crabx = Path::new(env!("CARGO_BIN_EXE_crabx"));
+	let refused = |temp: &Path, args: &[&str], runs: &str| {
+		let output = run(temp, crabx, args);
+		assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+		assert!(
+			stderr(&output).contains(&format!("already runs {runs}; delete it")),
+			"{}",
+			stderr(&output)
+		);
+	};
+	let fresh = || {
+		let dir = tempfile::tempdir().unwrap();
+		let temp = fs::canonicalize(dir.path()).unwrap();
+		let root = setup(&temp);
+		(dir, temp, root)
+	};
+
+	// `crabx install --bin a fixture` named its launcher fixture, and ran a.
+	let (_dir, temp, root) = fresh();
+	release(&root, "fixture", "1.2.3", &["fixture", "a"]);
+	legacy(&temp, &["--bin", "a", "fixture@1.2.3"]);
+	refused(&temp, &["install", "fixture@1.2.3"], "a from fixture");
+
+	// Without --bin, the release's only binary was a; a later release also has fixture.
+	let (_dir, temp, root) = fresh();
+	release(&root, "fixture", "1.2.3", &["a"]);
+	release(&root, "fixture", "1.3.0", &["fixture", "a"]);
+	legacy(&temp, &["fixture@1.2.3"]);
+	refused(&temp, &["install", "fixture@1.3.0"], "a from fixture");
+
+	// An unpinned one ran the newest cached release its delay allows, not a younger one cached
+	// since, whose binary happens to be fixture.
+	let (_dir, temp, root) = fresh();
+	release(&root, "fixture", "1.2.3", &["a"]);
+	release(&root, "fixture", "1.4.0", &["fixture"]);
+	let now = std::time::SystemTime::now();
+	let day = Duration::from_secs(24 * 3600);
+	fs::write(
+		root.join("index.json"),
+		serde_json::to_vec(&serde_json::json!({
+			"etag": null,
+			"checked": now,
+			"releases": [
+				{ "version": "1.4.0", "published": now - Duration::from_secs(3600) },
+				{ "version": "1.2.3", "published": now - 3 * day },
+			],
+		}))
+		.unwrap(),
+	)
+	.unwrap();
+	legacy(&temp, &["fixture"]);
+	refused(&temp, &["install", "fixture@1.4.0"], "a from fixture");
+
+	// Nor one its own attestation policy refuses: it ran the older attested release.
+	let (_dir, temp, root) = fresh();
+	release(&root, "fixture", "1.2.3", &["a"]);
+	release(&root, "fixture", "1.4.0", &["fixture"]);
+	let attested =
+		serde_json::json!({ "version": "1.2.3", "bins": ["a"], "source": "GitHub attestations (1) sha256:00" });
+	fs::write(root.join("1.2.3/record.json"), attested.to_string()).unwrap();
+	// A compiled fallback, which the ratchet admits but --require-attestation refuses.
+	let built = serde_json::json!({ "version": "1.4.0", "bins": ["fixture"], "source": "cargo install --locked" });
+	fs::write(root.join("1.4.0/record.json"), built.to_string()).unwrap();
+	let index = serde_json::json!({
+		"etag": null,
+		"checked": now,
+		"releases": [
+			{ "version": "1.4.0", "published": now - 2 * day },
+			{ "version": "1.2.3", "published": now - 3 * day },
+		],
+	});
+	fs::write(root.join("index.json"), index.to_string()).unwrap();
+	legacy(&temp, &["--require-attestation", "fixture"]);
+	refused(&temp, &["install", "fixture@1.4.0"], "a from fixture");
+
+	// Without an index, nothing says which release it ran.
+	let (_dir, temp, root) = fresh();
+	release(&root, "fixture", "1.4.0", &["fixture"]);
+	legacy(&temp, &["fixture"]);
+	fs::remove_file(root.join("index.json")).unwrap();
+	refused(
+		&temp,
+		&["install", "fixture@1.4.0"],
+		"a binary of fixture that crabx can't tell",
+	);
+
+	// One that nothing cached explains is unknown too.
+	let (_dir, temp, _root) = fresh();
+	legacy(&temp, &["--require-attestation", "fixture@9.9.9"]);
+	refused(
+		&temp,
+		&["install", "fixture@1.2.3"],
+		"a binary of fixture that crabx can't tell",
+	);
+
+	// One that runs the same binary is upgraded, and pinned to it, as is an unpinned one.
+	let (_dir, temp, _root) = fresh();
+	legacy(&temp, &["fixture@1.2.3"]);
+	let output = run(&temp, crabx, &["install", "fixture@1.2.3"]);
+	assert!(output.status.success(), "{}", stderr(&output));
+	fs::remove_file(records(&temp).join("fixture.json")).unwrap();
+	legacy(&temp, &["fixture"]);
+	let output = run(&temp, crabx, &["install", "fixture@1.2.3"]);
+	assert!(output.status.success(), "{}", stderr(&output));
+	assert_eq!(recorded(&temp, "fixture"), ["--bin=fixture", "fixture@1.2.3"]);
+}

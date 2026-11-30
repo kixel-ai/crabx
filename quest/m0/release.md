@@ -14,4 +14,3 @@ Added 2026-11-29 after `/quest-plan` review caught that merging the `m0` quests 
 ## Required
 
 - [harden-trust-and-cargo](/quest/m0/harden-trust-and-cargo.md) - included in this release
-- [binary-named-launchers](/quest/m0/binary-named-launchers.md) - included in this release

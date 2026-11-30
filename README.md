@@ -92,10 +92,10 @@ Trust failures never fall back to compiling.
 
 `crabx install` puts crabx on PATH, in the installers' directory, copying itself there when it
 runs from elsewhere, such as npm's cache. `crabx install CRATE[@VERSION]` also puts a launcher
-named after the crate there, so `moq-cli --help` runs `crabx moq-cli --help`:
+named after the binary it resolves there, so `rg --help` runs `crabx --bin rg ripgrep --help`:
 
 ```sh
-crabx install moq-cli
+crabx install ripgrep
 crabx install moq-cli@0.14.16
 crabx install --bin moq-relay moq-relay
 ```
@@ -105,10 +105,14 @@ recognizes by the name it was started under. It passes every argument to the cra
 unpinned launcher updates as `crabx CRATE` does, and a pinned one stays at its version.
 Options go after `install` and before the crate. Installing resolves the crate, its release
 and attestation, and its binary at once, so a typo or a crate with no usable release fails
-then rather than on its first run. crabx records each launcher, with its version and options,
-under its state directory (`~/.local/state/crabx` on Linux, the local application data
-directory elsewhere); delete a launcher to uninstall it. It never overwrites a file it didn't
-install there, nor installs a name already installed in another directory. Bare
+then rather than on its first run. crabx records each launcher, with its version, options, and the binary
+it resolved, so a later release can't change what the launcher runs, under its state directory (`~/.local/state/crabx` on Linux, the local application data
+directory elsewhere); delete a launcher to uninstall it. A crate's other binaries get their own
+launchers with `--bin`. A launcher's file name is the binary's in ASCII lowercase (`Mixed` installs
+`mixed`); the record keeps the binary's own spelling. It never overwrites a file it didn't
+install there, nor installs a name already installed in another directory. A launcher that runs
+another crate or binary, or one an earlier crabx recorded without a binary whose cached release, the one it
+would run, doesn't show the same binary, is never replaced; delete it first. A binary named `crabx` can't be a launcher. Bare
 `crabx install` also relinks Windows launchers to the crabx it installs; if one interrupted
 there leaves a launcher missing, repeat the command that installed it, with its `@VERSION`
 and options. On Windows it adds the directory to the user's `Path`; on Unix it only says when

@@ -1,5 +1,6 @@
-use crate::{cache, cli, install, network};
+use crate::{cache, cli, index, install, network};
 use anyhow::{Context, Result, bail, ensure};
+use binstalk_bins as bins;
 use clap::{CommandFactory, FromArgMatches, Parser};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -59,11 +60,7 @@ pub fn name() -> Result<Option<String>> {
 
 /// The crabx arguments that run the launcher `name`, passing `args` to its crate.
 pub fn args(name: &str, args: impl Iterator<Item = OsString>) -> Result<cli::Args> {
-	let launcher = match cli::Spec::parse(name) {
-		Ok(spec) if spec.version.is_none() => Launcher::load(name)?,
-		_ => None,
-	}
-	.with_context(|| {
+	let launcher = if valid(name) { Launcher::load(name)? } else { None }.with_context(|| {
 		format!(
 			"crabx was started as {name:?}, which is no launcher `crabx install` recorded; run crabx as crabx, or install a crate's launcher with `crabx install CRATE`"
 		)
@@ -104,11 +101,14 @@ pub fn install(args: Vec<OsString>) -> Result<()> {
 		!spec.name.eq_ignore_ascii_case("crabx"),
 		"crabx is the runner's own name; `crabx install` installs crabx itself, and `crabx crabx@VERSION` runs a published crabx"
 	);
-	let name = spec.name.to_ascii_lowercase();
-	let path = dir.join(format!("{name}{EXE}"));
-	// Checked before resolving too, so a conflict fails before a long --build. Under the lock, so
-	// a concurrent relink can't pair a new link with its old digest; released before resolving.
-	Launcher::lock().and_then(|_lock| check(&dir, &name, &path))?;
+	// With --bin the launcher's name is known now, so a conflict fails before a long --build. Checked
+	// under the lock, so a concurrent relink can't pair a new link with its old digest; released
+	// before resolving.
+	if let Some(bin) = &parsed.bin {
+		let name = launcher_name(bin)?;
+		let path = dir.join(format!("{name}{EXE}"));
+		Launcher::lock().and_then(|_lock| check(&dir, &name, &path, &spec.name, bin))?;
+	}
 	// A typo, a crate with no usable release, or an ambiguous binary fails now, not on the first run.
 	let age = parsed.minimum_release_age()?;
 	let cache = cache::Cache::new(&spec, parsed.mode())?;
@@ -125,34 +125,64 @@ pub fn install(args: Vec<OsString>) -> Result<()> {
 			run.record?
 		}
 	};
-	record.binary(parsed.bin.as_deref(), &spec.name)?;
+	let resolved = record.binary(parsed.bin.as_deref(), &spec.name)?;
+	let bin = resolved
+		.strip_suffix(EXE)
+		.with_context(|| format!("binary {resolved:?} lacks the {EXE:?} suffix"))?;
+	// Named after the binary, so `rg` runs ripgrep's `rg` and a crate's other binaries get their own.
+	let name = launcher_name(bin)?;
+	let path = dir.join(format!("{name}{EXE}"));
 	cache.ratchet.admit(&record, parsed.require_attestation)?;
 	// One install at a time, so each record names the file its launcher holds. Taken only after
 	// resolving, so a build script that runs `crabx install` can't wait on its own parent.
 	let _lock = Launcher::lock()?;
-	check(&dir, &name, &path)?;
+	check(&dir, &name, &path, &spec.name, bin)?;
 	install_self(&dir)?;
 	// Read after install_self, whose relink changes a Windows launcher's digest.
 	let sha256 = Launcher::load(&name)?
 		.filter(|recorded| same_file(&recorded.path, &path))
 		.map(|recorded| recorded.sha256)
 		.unwrap_or_default();
+	let mut args = args.iter().map(arg).collect::<Result<Vec<_>>>()?;
+	if parsed.bin.is_none() {
+		// Pinned to the binary resolved now, so a later release adding or renaming a binary can't
+		// change what this launcher runs. First, as options precede the crate.
+		// One token, so a name that starts with hyphens stays the option's value.
+		args.insert(0, format!("--bin={bin}"));
+	}
 	let mut launcher = Launcher {
 		// Resolved, so a later install finds it through any alias, even once this one is gone.
 		path: fs::canonicalize(&dir)?.join(path.file_name().context("a launcher has no name")?),
-		args: args.iter().map(arg).collect::<Result<_>>()?,
+		args,
 		sha256,
 	};
 	link(&dir, &name, &mut launcher)?;
 	eprintln!(
-		"crabx install: installed {}, which runs {krate} through crabx",
+		"crabx install: installed {}, which runs {bin} from {krate} through crabx",
 		launcher.path.display()
 	);
 	on_path(&dir)
 }
 
-/// Fail if installing `name` at `path` would replace another launcher or a file crabx doesn't own.
-fn check(dir: &Path, name: &str, path: &Path) -> Result<()> {
+/// Whether `name` can be a launcher's name: a binary's file name, which `args` can look up again.
+fn valid(name: &str) -> bool {
+	cache::valid_binary(name) && bins::is_valid_bin_name(name)
+}
+
+/// The launcher name for the binary `bin`, lowercase as `name` reports it.
+fn launcher_name(bin: &str) -> Result<String> {
+	ensure!(valid(bin), "{bin:?} is not a usable binary name for a launcher");
+	let name = bin.to_ascii_lowercase();
+	ensure!(
+		name != "crabx",
+		"crabx is the runner's own name; a launcher can't be named crabx, so a binary named {bin:?} can't be installed"
+	);
+	Ok(name)
+}
+
+/// Fail if installing the launcher `name` at `path`, to run `bin` from `krate`, would replace
+/// another launcher, one that runs something else, or a file crabx doesn't own.
+fn check(dir: &Path, name: &str, path: &Path, krate: &str, bin: &str) -> Result<()> {
 	let existing = Launcher::load(name)?;
 	if let Some(existing) = &existing
 		&& !same_file(&existing.path, path)
@@ -165,12 +195,70 @@ fn check(dir: &Path, name: &str, path: &Path) -> Result<()> {
 		);
 	}
 	let recorded = existing.as_ref().filter(|existing| same_file(&existing.path, path));
+	let found = found(path, recorded)?;
 	ensure!(
-		found(path, recorded)? != Found::Other,
+		found != Found::Other,
 		"{} exists and is not crabx's launcher; delete it, or set CRABX_INSTALL_DIR to install elsewhere",
 		path.display()
 	);
+	if let Some(recorded) = recorded.filter(|_| found == Found::Launcher) {
+		let runs = recorded.runs(name)?;
+		ensure!(
+			same_crate(&runs.krate, krate) && runs.bin.as_deref() == Some(bin),
+			"{} already runs {}; delete it to install {bin} from {krate} there",
+			recorded.path.display(),
+			runs.describe()
+		);
+	}
 	Ok(())
+}
+
+/// The cached release a run of `spec` with `args` executes: the pinned one, else the newest the
+/// cached index allows at the delay, as `network::unpinned` chooses, and either way one the
+/// attestation policy admits.
+fn ran(cache: &cache::Cache, spec: &cli::Spec, args: &cli::Args) -> Result<Option<cache::Record>> {
+	let eligible = |record: &cache::Record| cache.ratchet.eligible(record, args.require_attestation);
+	if let Some(version) = &spec.version {
+		return Ok(match cache.load(version) {
+			Ok(Some(record)) if eligible(&record)? => Some(record),
+			_ => None,
+		});
+	}
+	let Some(index) = index::Index::load(cache)? else {
+		return Ok(None);
+	};
+	let age = args.minimum_release_age()?;
+	let mut installed = cache.installed()?;
+	// An older attested release beats a newer one the ratchet refuses, as in a run.
+	while let Some(version) = index.choose(&installed, age, std::time::SystemTime::now())?.installed {
+		match cache.load(&version) {
+			Ok(Some(record)) if eligible(&record)? => return Ok(Some(record)),
+			_ => installed.remove(&version),
+		};
+	}
+	Ok(None)
+}
+
+/// Whether two names are one crate, as crates.io sees them: case and `-` against `_` don't matter.
+fn same_crate(a: &str, b: &str) -> bool {
+	let normal = |name: &str| name.to_ascii_lowercase().replace('_', "-");
+	normal(a) == normal(b)
+}
+
+/// What a recorded launcher runs.
+struct Runs {
+	krate: String,
+	/// The binary, or None when the record names none and no cached release says which it ran.
+	bin: Option<String>,
+}
+
+impl Runs {
+	fn describe(&self) -> String {
+		match &self.bin {
+			Some(bin) => format!("{bin} from {}", self.krate),
+			None => format!("a binary of {} that crabx can't tell", self.krate),
+		}
+	}
 }
 
 /// Whether two paths name the same directory, such as through a different case on NTFS or a symlink.
@@ -260,6 +348,44 @@ impl Launcher {
 
 	fn found(&self) -> Result<Found> {
 		found(&self.path, Some(self))
+	}
+
+	/// The crate and binary this launcher runs, as a run of it resolves them. A launcher an earlier
+	/// crabx recorded may name no binary, so then the release it runs, if cached, decides.
+	fn runs(&self, name: &str) -> Result<Runs> {
+		let record = Self::record(name)?;
+		let args = cli::Args::try_parse_from(std::iter::once("crabx").chain(self.args.iter().map(String::as_str)))
+			.with_context(|| {
+				format!(
+					"corrupt launcher record {}; delete it and the launcher, and reinstall",
+					record.display()
+				)
+			})?;
+		let spec = args
+			.command
+			.first()
+			.and_then(|arg| arg.to_str())
+			.context("a launcher record names no crate")
+			.and_then(cli::Spec::parse)
+			.with_context(|| {
+				format!(
+					"corrupt launcher record {}; delete it and the launcher, and reinstall",
+					record.display()
+				)
+			})?;
+		let bin = match &args.bin {
+			Some(bin) => Some(bin.clone()),
+			None => {
+				let cache = cache::Cache::new(&spec, args.mode())?;
+				// The release a run executes, else nothing says what it ran. An unusable cache entry
+				// counts as nothing too.
+				ran(&cache, &spec, &args)?.and_then(|record| {
+					let bin = record.binary(None, &spec.name).ok()?;
+					bin.strip_suffix(EXE).map(str::to_owned)
+				})
+			}
+		};
+		Ok(Runs { krate: spec.name, bin })
 	}
 
 	/// The lock every install holds while it changes launchers and their records.
