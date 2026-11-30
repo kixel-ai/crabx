@@ -628,6 +628,8 @@ version = "0.2.1"
 dependencies = [
  "anyhow",
  "async-trait",
+ "aws-lc-rs",
+ "base64",
  "binstalk-bins",
  "binstalk-downloader",
  "binstalk-git-repo-api",
