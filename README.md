@@ -133,7 +133,7 @@ name. Run a crate named
 
 Options go before the crate, or for `crabx install`, after `install` and before the crate.
 `crabx --help` and `crabx install --help` list them; `crabx init`, `crabx list`, and
-`crabx uninstall` take `--help` alone.
+`crabx uninstall` take no options but `--help`.
 
 | Option or variable | Effect |
 | --- | --- |
