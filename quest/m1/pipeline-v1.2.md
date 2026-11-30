@@ -10,17 +10,15 @@ release's `pipeline/README.md`.
 
 ## Plan
 
-Follow the release steps at the end of `pipeline/README.md`:
+The release commit is `b5963cf818c7a21321958d9667f6f046fc17f3a6`. Its
+[fixture run](https://github.com/kixel-ai/crabx/actions/runs/46330544000) passed, and all nine archives
+verified with `gh attestation verify`. The pins PR points `src/binaries.yml`,
+`.github/workflows/release.yml`, and the README's caller and dry-run examples at it.
 
-1. Dispatch `crabx-test.yml` on the commit to tag, and check each archive with
-   `gh attestation verify`.
-2. Open a PR that points `src/binaries.yml`, `.github/workflows/release.yml`, and the
-   README's caller and dry-run examples at that commit.
-3. Once it merges, confirm that the `Release` run on the merge push succeeds.
-
-An agent can take steps 1-3. Pushing the tag is irreversible, so the pins PR adds a
-`Maintainer (action):` wait for it, as the `pipeline-v1.1.0` quest did. That wait is
-cleared when `git ls-remote origin 'refs/tags/pipeline-v1.2.0^{}'` prints the pinned commit.
+Once that PR merges, confirm that the `Release` run on the merge push succeeds, including its
+`binaries` job, then push the tag. The tag is irreversible, so it is the maintainer's step
+below. Delete this quest once `git ls-remote origin 'refs/tags/pipeline-v1.2.0^{}'` prints the
+pinned commit.
 
 ## Waiting
 
