@@ -119,10 +119,20 @@ pub fn install(args: Vec<OsString>) -> Result<()> {
 			Ok(spec)
 		})
 		.collect::<Result<Vec<_>>>()?;
+	let mut installed = Ok(());
+	let mut any = false;
 	for (krate, spec) in crates.iter().zip(&specs) {
-		install_crate(&dir, &parsed, options, krate, spec)?;
+		installed = install_crate(&dir, &parsed, options, krate, spec);
+		if installed.is_err() {
+			break;
+		}
+		any = true;
 	}
-	on_path(&dir)
+	// The launchers installed before a failure still need the directory on PATH.
+	if any {
+		on_path(&dir)?;
+	}
+	installed
 }
 
 /// Put a launcher in `dir` that runs `krate`, parsed as `spec`, with crabx's `options`.
@@ -138,10 +148,22 @@ fn install_crate(dir: &Path, parsed: &cli::Args, options: &[String], krate: &str
 	// A typo, a crate with no usable release, or an ambiguous binary fails now, not on the first run.
 	let age = parsed.minimum_release_age()?;
 	let cache = cache::Cache::new(spec, parsed.mode())?;
+	// Whether CRABX_MINIMUM_RELEASE_AGE, which the launcher won't keep, allowed a release younger than
+	// the default, as the index that chose it records.
+	let mut young = false;
 	let record = match &spec.version {
 		Some(version) => network::runtime()?.block_on(install::resolve(&cache, &spec.name, version, parsed))?,
 		None => {
-			let run = network::unpinned(&cache, &spec.name, parsed, age, std::time::SystemTime::now())?;
+			let now = std::time::SystemTime::now();
+			let run = network::unpinned(&cache, &spec.name, parsed, age, now)?;
+			// Read before the refresh starts, which can rewrite the index.
+			if let Ok(record) = &run.record
+				&& parsed.minimum_release_age.is_none()
+				&& age != index::MinimumAge::DEFAULT
+				&& let Some(index) = index::Index::load(&cache)?
+			{
+				young = index.younger(&record.version, index::MinimumAge::DEFAULT, now);
+			}
 			// As an unpinned run does, so a stale cached index recovers instead of failing every install.
 			if run.refresh
 				&& let Err(error) = network::spawn_refresh(spec, parsed, age)
@@ -190,24 +212,17 @@ fn install_crate(dir: &Path, parsed: &cli::Args, options: &[String], krate: &str
 			launcher.path.display()
 		);
 	}
-	if spec.version.is_none() && parsed.minimum_release_age.is_none() && age != index::MinimumAge::DEFAULT {
-		let young = index::Index::load(&cache)?.is_none_or(|index| {
-			index.younger(
-				&record.version,
-				index::MinimumAge::DEFAULT,
-				std::time::SystemTime::now(),
-			)
-		});
-		if young {
-			let (name, version) = (&spec.name, &record.version);
-			eprintln!(
-				"crabx install: CRABX_MINIMUM_RELEASE_AGE={age} chose {name}@{version}, which is younger than the default \
-				 {}; the launcher keeps no environment variables, so a run without it skips releases that young. Pin \
-				 it with `crabx install {name}@{version}`, or keep the delay with `crabx install --minimum-release-age \
-				 {age} {name}`.",
-				index::MinimumAge::DEFAULT,
-			);
-		}
+	if young {
+		let (name, version) = (&spec.name, &record.version);
+		// The install's own options, so following either keeps what the launcher runs and how.
+		let options = options.iter().map(|option| format!("{option} ")).collect::<String>();
+		eprintln!(
+			"crabx install: CRABX_MINIMUM_RELEASE_AGE={age} chose {name}@{version}, which is younger than the default \
+			 {}; the launcher keeps no environment variables, so a run without it skips releases that young. Pin \
+			 it with `crabx install {options}{name}@{version}`, or keep the delay with `crabx install \
+			 --minimum-release-age {age} {options}{krate}`.",
+			index::MinimumAge::DEFAULT,
+		);
 	}
 	Ok(())
 }
@@ -243,7 +258,11 @@ pub fn uninstall(names: Vec<String>) -> Result<()> {
 	let launchers = names
 		.iter()
 		.map(|name| {
-			let name = name.to_ascii_lowercase();
+			let mut name = name.to_ascii_lowercase();
+			// `crabx list` shows a Windows launcher's file name, `.exe` and all.
+			if let Some(stem) = name.strip_suffix(EXE) {
+				name = stem.to_owned();
+			}
 			let launcher = if valid(&name) { Launcher::load(&name)? } else { None }
 				.with_context(|| format!("no launcher is named {name:?}; `crabx list` shows those crabx installed"))?;
 			Ok((name, launcher))
@@ -252,7 +271,11 @@ pub fn uninstall(names: Vec<String>) -> Result<()> {
 	for (name, launcher) in launchers {
 		match launcher.found()? {
 			Found::Launcher => {
+				#[cfg(unix)]
 				fs::remove_file(&launcher.path).with_context(|| format!("delete {}", launcher.path.display()))?;
+				// A running launcher can't be deleted, but can move aside for the next install's sweep.
+				#[cfg(windows)]
+				drop(retire(&launcher.path)?);
 				eprintln!("crabx uninstall: deleted {}", launcher.path.display());
 			}
 			Found::Missing => eprintln!(
@@ -613,13 +636,7 @@ fn replace<F>(file: tempfile::NamedTempFile<F>, target: &Path) -> Result<()> {
 	#[cfg(windows)]
 	if fs::symlink_metadata(target).is_ok() {
 		// Windows can't replace a running program, but can rename it out of the way.
-		let old = target.parent().context("a launcher has no directory")?.join(OLD);
-		fs::create_dir_all(&old).with_context(|| format!("create {}", old.display()))?;
-		let old = tempfile::Builder::new()
-			.prefix(RETIRED)
-			.make_in(&old, |path| fs::rename(target, path))
-			.with_context(|| format!("move {} aside", target.display()))?
-			.into_temp_path();
+		let old = retire(target)?;
 		if let Err(error) = file.persist(target) {
 			old.persist(target).map_err(|error| error.error)?;
 			return Err(error.error).with_context(|| format!("write {}", target.display()));
@@ -631,6 +648,18 @@ fn replace<F>(file: tempfile::NamedTempFile<F>, target: &Path) -> Result<()> {
 		.map_err(|error| error.error)
 		.with_context(|| format!("write {}", target.display()))?;
 	Ok(())
+}
+
+/// Move `target` into `OLD`; dropping the result deletes it, unless it is still running.
+#[cfg(windows)]
+fn retire(target: &Path) -> Result<tempfile::TempPath> {
+	let old = target.parent().context("a launcher has no directory")?.join(OLD);
+	fs::create_dir_all(&old).with_context(|| format!("create {}", old.display()))?;
+	Ok(tempfile::Builder::new()
+		.prefix(RETIRED)
+		.make_in(&old, |path| fs::rename(target, path))
+		.with_context(|| format!("move {} aside", target.display()))?
+		.into_temp_path())
 }
 
 /// The directory, inside the install directory so a rename stays on its volume, where Windows

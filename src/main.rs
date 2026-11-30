@@ -50,7 +50,7 @@ fn start(refresh: bool) -> Result<()> {
 			|| args.minimum_release_age.is_some();
 		anyhow::ensure!(
 			!options,
-			"crabx {name} takes its options after {name}; run the crate named {name} as {name}@VERSION"
+			"crabx's options can't come before {name}; run the crate named {name} as {name}@VERSION"
 		);
 		let rest = args.command.into_iter().skip(1);
 		let argv = |rest| std::iter::once(OsString::from(format!("crabx {name}"))).chain(rest);

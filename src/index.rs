@@ -224,12 +224,13 @@ impl Index {
 		Ok(choice)
 	}
 
-	/// Whether `version` is younger than `age` at `now`, or nothing cached says when it was published.
+	/// Whether the index records `version` as published less than `age` before `now`.
 	pub fn younger(&self, version: &Version, age: MinimumAge, now: SystemTime) -> bool {
-		let published = self.releases.iter().find(|release| &release.version == version);
-		!published
+		self.releases
+			.iter()
+			.find(|release| &release.version == version)
 			.and_then(|release| release.published?.checked_add(age.0))
-			.is_some_and(|eligible| eligible <= now)
+			.is_some_and(|eligible| eligible > now)
 	}
 
 	/// The error for a crate none of whose releases `age` allows.

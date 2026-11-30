@@ -117,7 +117,11 @@ fn launchers_pass_every_argument_and_refuse_other_files() {
 		assert!(stderr(&output).contains("`crabx crabx@VERSION`"), "{}", stderr(&output));
 	}
 	let output = run(temp, crabx, &["--bin", "x", "install", "fixture"]);
-	assert!(stderr(&output).contains("options after install"), "{}", stderr(&output));
+	assert!(
+		stderr(&output).contains("can't come before install"),
+		"{}",
+		stderr(&output)
+	);
 	let output = run(temp, crabx, &["install", "fixture", "--build"]);
 	assert!(
 		stderr(&output).contains("options before the crates"),
@@ -572,6 +576,15 @@ fn install_several_then_list_and_uninstall() {
 	assert_eq!(output.status.code(), Some(1));
 	assert!(!bin.join("second").exists());
 	assert!(list().contains("second@1.0.0  (missing;"), "{}", list());
+	// Launchers installed before a failure still get the PATH hint.
+	let output = run(temp, crabx, &["install", "second@1.0.0", "fixture@9.9.9"]);
+	assert_eq!(output.status.code(), Some(1));
+	assert!(
+		stderr(&output).contains(&format!("add {} to PATH", bin.display())),
+		"{}",
+		stderr(&output)
+	);
+	fs::remove_file(bin.join("second")).unwrap();
 
 	// An unknown name uninstalls nothing.
 	let output = run(temp, crabx, &["uninstall", "fixture", "unknown"]);
@@ -611,7 +624,7 @@ fn install_several_then_list_and_uninstall() {
 		);
 		let output = run(temp, crabx, &["--bin", "x", command]);
 		assert!(
-			stderr(&output).contains(&format!("options after {command}")),
+			stderr(&output).contains(&format!("can't come before {command}")),
 			"{}",
 			stderr(&output)
 		);
@@ -662,6 +675,16 @@ fn install_notes_an_age_the_launcher_wont_keep() {
 		"{output}"
 	);
 	assert!(output.contains("`crabx install fixture@1.2.3`"), "{output}");
+	// Either suggestion keeps the install's options.
+	let output = install(Some("0s"), &["--bin", "fixture", "fixture"]);
+	assert!(
+		output.contains("`crabx install --bin fixture fixture@1.2.3`"),
+		"{output}"
+	);
+	assert!(
+		output.contains("`crabx install --minimum-release-age 0s --bin fixture fixture`"),
+		"{output}"
+	);
 	// The flag is recorded, and a pin ignores the delay.
 	assert!(!install(None, &["--minimum-release-age", "0s", "fixture"]).contains(note));
 	assert!(!install(Some("0s"), &["fixture@1.2.3"]).contains(note));
