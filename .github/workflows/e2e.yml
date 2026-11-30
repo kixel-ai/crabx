@@ -2,9 +2,10 @@ name: End to end
 
 # The live checks the merge gate can't run: crabx's release build of this commit against the
 # real crates.io, GitHub, and Sigstore on every target but musl, whose crabx compiles every crate.
-# It also runs crabx's tests and Windows installer off Linux, and the site and installers Pages
-# serves at crabx.kixel.me. Nightly, outside the gate; dispatch it on a branch when a change to
-# this check needs proving first. The deployed installer and site checks always test what Pages
+# It also runs crabx's tests and Windows installer off Linux, the site and installers Pages
+# serves at crabx.kixel.me, and the locked dependency tree against new RustSec advisories.
+# Nightly, outside the gate; dispatch it on a branch when a change to this check needs proving
+# first. The deployed installer and site checks always test what Pages
 # serves from main.
 on:
   schedule:

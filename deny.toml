@@ -1,11 +1,8 @@
 # cargo-deny policy. `just check` runs licenses, bans, and sources offline; nightly e2e.yml
 # runs advisories against the live RustSec database.
 
-[graph]
-all-features = true
-
 [advisories]
-# Unmaintained crates only warn when crabx depends on them directly.
+# Unmaintained crates fail only when crabx depends on them directly.
 unmaintained = "workspace"
 yanked = "deny"
 

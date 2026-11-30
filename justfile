@@ -14,6 +14,8 @@ check:
     shfmt -d install.sh tests/e2e.sh tests/install.sh
     actionlint
     zizmor --offline --quiet .github
+    # cargo-deny reads every platform's manifests, which a host build never downloads.
+    cargo fetch --locked
     cargo deny --locked --offline check licenses bans sources
     taplo format --check
     nixfmt --check flake.nix
