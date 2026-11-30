@@ -24,4 +24,4 @@ pinned commit.
 
 ## Waiting
 
-- Maintainer (action): after the pins PR merges and its merge push's `Release` run succeeds, push the annotated tag with `git tag -a pipeline-v1.3.0 <pinned commit> -m pipeline-v1.3.0 && git push origin pipeline-v1.3.0`; it is irreversible. Check with `git ls-remote origin 'refs/tags/pipeline-v1.3.0^{}'`, which prints that commit.
+- Maintainer (action): after the pins PR merges and its merge push's `Release` run succeeds, including its `binaries` job, push the annotated tag with `git tag -a pipeline-v1.3.0 eaa6420d4ab136af922ef5b8e9cd6f7a367ba756 -m pipeline-v1.3.0 && git push origin pipeline-v1.3.0`. Verify that `git ls-remote origin 'refs/tags/pipeline-v1.3.0^{}'` returns `eaa6420d4ab136af922ef5b8e9cd6f7a367ba756`.
