@@ -1,4 +1,4 @@
-# cargo-deny policy. `just check` runs licenses, bans, and sources offline; nightly e2e.yml
+# cargo-deny policy. `just check` runs licenses, bans, and sources against the lockfile alone; nightly e2e.yml
 # runs advisories against the live RustSec database.
 
 [advisories]

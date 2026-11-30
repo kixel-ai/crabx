@@ -235,7 +235,7 @@ jobs:
             python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e \
             python -B -m unittest -v test_release.Install.test_bootstrap_moves_to_the_install_directory_when_it_cannot_run_in_tmp
 
-  # New RustSec advisories against the locked dependency tree; `just check` stays offline.
+  # New RustSec advisories against the locked dependency tree; `just check` queries no live advisory database.
   advisories:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

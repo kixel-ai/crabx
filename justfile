@@ -5,7 +5,7 @@ default:
     @just --list
 
 # Lint the runner, its local fork of binstalk's fetchers, the release scripts, the installer, the e2e script, the workflows, the dependency tree, and the quest tree.
-# Offline; nightly e2e.yml checks dependencies against new RustSec advisories.
+# Queries no live database (only crates.io for crates not yet cached); nightly e2e.yml checks dependencies against new RustSec advisories.
 check:
     cargo clippy --locked --all-targets -- -D warnings
     cargo fmt --all --check
