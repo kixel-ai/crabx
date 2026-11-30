@@ -1,5 +1,5 @@
 use crate::fetchers::Receipt;
-use crate::network;
+use crate::{network, origin};
 use anyhow::{Context, Result, bail, ensure};
 use semver::Version;
 use serde::Deserialize;
@@ -77,7 +77,8 @@ async fn attestations(receipt: &Receipt, subject: Subject<'_>, stage: &Path) -> 
 		return Ok("author release (repository does not support GitHub attestations)".into());
 	};
 	let digest = Sha256Hash::new(receipt.sha256).to_hex();
-	let client = network::client()?;
+	let api = network::github_api_client_builder().build()?;
+	let bundles = network::client()?;
 	// Request one bundle per page. An attestation for a different digest is never queried.
 	let endpoint = format!("https://api.github.com/repos/{repo}/attestations/sha256:{digest}");
 	let mut cursor = Cursor {
@@ -88,17 +89,13 @@ async fn attestations(receipt: &Receipt, subject: Subject<'_>, stage: &Path) -> 
 	let mut verified = 0;
 	let mut roots: [Option<TrustedRoot>; 2] = [None, None];
 	loop {
-		let mut request = client
+		let mut request = api
 			.get(cursor.url.clone())
 			.header("Accept", "application/vnd.github+json");
 		if let Some(token) = &token {
 			request = request.bearer_auth(token);
 		}
-		let response = request.send().await?;
-		ensure!(
-			response.url().host_str() == Some("api.github.com"),
-			"GitHub API redirected outside GitHub"
-		);
+		let response = request.send().await.context("query GitHub attestations")?;
 		// GitHub returns 404 when there are no attestations for this digest.
 		if response.status() == reqwest::StatusCode::NOT_FOUND && cursor.page == 1 {
 			return Ok("author release (no published attestation)".into());
@@ -127,7 +124,7 @@ async fn attestations(receipt: &Receipt, subject: Subject<'_>, stage: &Path) -> 
 					"invalid attestation bundle URL"
 				);
 				// External bundle storage receives no GitHub credential.
-				let response = client.get(url).send().await?.error_for_status()?;
+				let response = bundles.get(url).send().await?.error_for_status()?;
 				let file = network::spool(response, stage, BUNDLE_BYTES).await?;
 				external_bundle(file.path())?
 			}
@@ -375,6 +372,10 @@ impl Artifact<'_> {
 		let signer = signer.to_ascii_lowercase();
 		// The pipeline's signed statement is stricter, so it wins where both match.
 		let signer = if signer.starts_with(PIPELINE_SIGNER) {
+			ensure!(
+				claims.runner_environment.as_deref() == Some("github-hosted"),
+				"pipeline attestation certificate does not name a GitHub-hosted runner"
+			);
 			Signer::Pipeline
 		} else if signer.starts_with(&format!("{expected}/.github/workflows/")) {
 			Signer::Author
@@ -387,7 +388,12 @@ impl Artifact<'_> {
 			.or(claims.deprecated_github.workflow_ref.as_deref())
 			.context("attestation lacks a source ref")?;
 		if let Some(tag) = reference.strip_prefix("refs/tags/") {
-			self.tag(tag)?;
+			ensure!(!tag.is_empty(), "attestation has an empty source tag");
+			// The pipeline can publish under a different tag for the same commit. Its signed
+			// crate and version bind the archive, just as they do for a branch build.
+			if signer == Signer::Author {
+				self.tag(tag)?;
+			}
 		} else if reference.starts_with("refs/heads/") {
 			// A branch names no release, and binstalk's templates may reuse one asset name across
 			// versions, so only the pipeline's signed crate and version can bind a branch build.
@@ -463,18 +469,11 @@ impl Artifact<'_> {
 	}
 
 	fn tag(&self, tag: &str) -> Result<()> {
-		let asset_tag = self
-			.asset
-			.path()
-			.split("/releases/download/")
-			.nth(1)
-			.and_then(|v| v.split('/').next())
-			.map(|v| percent_encoding::percent_decode_str(v).decode_utf8())
-			.transpose()?;
-		ensure!(
-			asset_tag.as_deref() == Some(tag) || tag == self.version.to_string() || tag == format!("v{}", self.version),
-			"attestation is for another release tag"
-		);
+		let matches = match origin::release(self.asset)? {
+			Some((_, expected)) => tag == expected,
+			None => tag == self.version.to_string() || tag == format!("v{}", self.version),
+		};
+		ensure!(matches, "attestation is for another release tag");
 		Ok(())
 	}
 }
@@ -586,6 +585,19 @@ mod tests {
 			asset: &asset,
 		};
 		verify_bundle(&verifier, &bundle, artifact).unwrap();
+		let other_tag =
+			reqwest::Url::parse("https://github.com/jdx/communique/releases/download/communique-v0.1.9/asset.tgz")
+				.unwrap();
+		let error = verify_bundle(
+			&verifier,
+			&bundle,
+			Artifact {
+				asset: &other_tag,
+				..artifact
+			},
+		)
+		.unwrap_err();
+		assert!(error.to_string().contains("another release tag"), "{error}");
 		assert!(
 			verify_bundle(
 				&verifier,
@@ -685,6 +697,7 @@ mod tests {
 		let mut claims = sigstore_verify::crypto::FulcioCiClaims::default();
 		claims.source_repository_uri = Some("https://github.com/a/b".into());
 		claims.source_repository_ref = Some("refs/tags/v1.2.3".into());
+		claims.runner_environment = Some("github-hosted".into());
 		let asset = reqwest::Url::parse("https://github.com/a/b/releases/download/v1.2.3/asset.tgz").unwrap();
 		let version = Version::new(1, 2, 3);
 		let artifact = Artifact {
@@ -824,10 +837,11 @@ mod tests {
 	}
 
 	#[test]
-	fn branch_builds_are_bound_only_by_the_pipelines_signed_crate_and_version() {
+	fn pipeline_source_refs_allow_branches_and_tags_independently_of_the_asset_tag() {
 		let mut claims = sigstore_verify::crypto::FulcioCiClaims::default();
 		claims.source_repository_uri = Some("https://github.com/a/b".into());
 		claims.source_repository_ref = Some("refs/heads/main".into());
+		claims.runner_environment = Some("github-hosted".into());
 		// binstalk's templates may reuse one asset name for every release tag.
 		let asset = reqwest::Url::parse("https://github.com/a/b/releases/download/v9.9.9/tool-x86_64.tgz").unwrap();
 		let version = Version::new(1, 2, 3);
@@ -843,14 +857,74 @@ mod tests {
 		assert!(error.contains("not signed by the crabx pipeline"), "{error}");
 		claims.build_signer_uri = Some(format!("{PIPELINE_SIGNER}refs/tags/pipeline-v1.0.0"));
 		assert_eq!(artifact.authorize(&claims, None).unwrap(), Signer::Pipeline);
-		// A tag still has to match the release, whoever signed it.
+		// The pipeline can publish the same commit under a different tag than the one that triggered it.
 		claims.source_repository_ref = Some("refs/tags/v9.9.9".into());
 		assert_eq!(artifact.authorize(&claims, None).unwrap(), Signer::Pipeline);
-		claims.source_repository_ref = Some("refs/tags/v1.0.0".into());
-		assert!(artifact.authorize(&claims, None).is_err());
+		claims.source_repository_ref = Some("refs/tags/tool-v1.2.3".into());
+		assert_eq!(artifact.authorize(&claims, None).unwrap(), Signer::Pipeline);
 		claims.build_signer_uri = Some("https://github.com/a/b/.github/workflows/release.yml@refs/tags/v9.9.9".into());
 		claims.source_repository_ref = Some("refs/tags/v9.9.9".into());
 		assert_eq!(artifact.authorize(&claims, None).unwrap(), Signer::Author);
+	}
+
+	#[test]
+	fn author_refs_match_the_exact_release_tag_when_the_asset_names_one() {
+		let mut claims = sigstore_verify::crypto::FulcioCiClaims::default();
+		claims.source_repository_uri = Some("https://github.com/a/b".into());
+		claims.build_signer_uri = Some("https://github.com/a/b/.github/workflows/release.yml@refs/tags/v1.2.3".into());
+		let version = Version::new(1, 2, 3);
+		let tagged = reqwest::Url::parse("https://github.com/a/b/releases/download/tool%2Dv1.2.3/asset.tgz").unwrap();
+		let artifact = Artifact {
+			digest: "",
+			repo: "a/b",
+			name: "tool",
+			version: &version,
+			asset: &tagged,
+		};
+		for tag in ["1.2.3", "v1.2.3"] {
+			claims.source_repository_ref = Some(format!("refs/tags/{tag}"));
+			assert!(artifact.authorize(&claims, None).is_err(), "{tag}");
+		}
+		claims.source_repository_ref = Some("refs/tags/tool-v1.2.3".into());
+		assert_eq!(artifact.authorize(&claims, None).unwrap(), Signer::Author);
+		for url in [
+			"https://example.com/a/b/releases/download/tool-v1.2.3/asset.tgz",
+			"https://github.com/a/b/raw/main/releases/download/tool-v1.2.3/asset.tgz",
+		] {
+			let asset = reqwest::Url::parse(url).unwrap();
+			let artifact = Artifact {
+				asset: &asset,
+				..artifact
+			};
+			assert!(artifact.authorize(&claims, None).is_err(), "{url}");
+		}
+	}
+
+	#[test]
+	fn pipeline_requires_a_github_hosted_runner_in_the_certificate() {
+		let mut claims = sigstore_verify::crypto::FulcioCiClaims::default();
+		claims.source_repository_uri = Some("https://github.com/a/b".into());
+		claims.build_signer_uri = Some(format!("{PIPELINE_SIGNER}refs/tags/pipeline-v1.0.0"));
+		let version = Version::new(1, 2, 3);
+		let asset = reqwest::Url::parse("https://github.com/a/b/releases/download/v1.2.3/asset.tgz").unwrap();
+		let artifact = Artifact {
+			digest: "",
+			repo: "a/b",
+			name: "tool",
+			version: &version,
+			asset: &asset,
+		};
+		for reference in ["refs/heads/main", "refs/tags/v1.2.3"] {
+			claims.source_repository_ref = Some(reference.into());
+			for runner in [None, Some("self-hosted"), Some("github-hosted")] {
+				claims.runner_environment = runner.map(str::to_owned);
+				assert_eq!(
+					artifact.authorize(&claims, None).ok(),
+					(runner == Some("github-hosted")).then_some(Signer::Pipeline),
+					"{reference} with {runner:?}",
+				);
+			}
+		}
 	}
 
 	#[test]

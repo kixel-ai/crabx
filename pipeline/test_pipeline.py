@@ -131,6 +131,25 @@ class Pipeline(unittest.TestCase):
         with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/demo", "CALLER_WORKFLOW": "example/demo/.github/workflows/binaries.yml@main"}), patch.object(p, "run", side_effect=["2026-01-01T00:00:00+00:00", "Cargo.toml"]), patch.object(Path, "read_text", return_value='[package]\nname="demo"'), patch.object(p, "request", return_value={"crate": {"repository": None}}):
             self.assertEqual(p.discover(), [])
 
+    def test_discovery_queries_only_crates_io_publishable_manifests(self):
+        manifests = {
+            "default": "",
+            "explicit": 'publish = ["internal", "crates-io"]',
+            "inherited": "publish = { workspace = true }",
+            "disabled": "publish = false",
+            "empty": "publish = []",
+            "other": 'publish = ["internal"]',
+        }
+        paths = [f"{name}/Cargo.toml" for name in manifests]
+
+        def read_text(path):
+            name = path.parent.name
+            return f'[package]\nname = "{name}"\n{manifests[name]}\n'
+
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/demo", "CALLER_WORKFLOW": "example/demo/.github/workflows/binaries.yml@main"}), patch.object(p, "run", return_value="2026-01-01T00:00:00+00:00"), patch.object(p, "manifests", return_value=paths), patch.object(Path, "read_text", read_text), patch.object(p, "request", return_value=None) as request:
+            self.assertEqual(p.discover(), [])
+        self.assertEqual([call.args[0].rsplit("/", 1)[-1] for call in request.call_args_list], ["default", "explicit", "inherited"])
+
     def test_implicit_binary(self):
         for source, autobins, expected in (("src/main.rs", True, True), ("src/bin/tool.rs", True, True), ("src/bin/tool/main.rs", True, True), ("src/lib.rs", True, False), ("src/main.rs", False, False)):
             archive = crate({

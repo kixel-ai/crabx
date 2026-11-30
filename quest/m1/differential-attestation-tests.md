@@ -19,7 +19,3 @@ Implementation notes:
   - Whenever `gh attestation verify` rejects a bundle under the matching repo/signer/runner policy, crabx also rejects it.
   - Cases where crabx is intentionally stricter (author workflow on a branch ref, cross-tag mismatch) are explicitly asserted as `crabx rejects` with documented rationale.
 - Keep offline differential checks in `just test` if `gh attestation verify --bundle --custom-trusted-root` runs completely offline and fast in the Nix dev shell; otherwise run them in `.github/workflows/e2e.yml`.
-
-## Required
-
-- [harden-trust-and-cargo](/quest/m0/harden-trust-and-cargo.md) - differential tests should cover the hardened Fulcio `runner_environment` and strict `asset_tag` rules

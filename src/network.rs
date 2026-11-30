@@ -32,18 +32,22 @@ fn client_builder() -> reqwest::ClientBuilder {
 		.timeout(Duration::from_secs(30))
 }
 
-/// Query GitHub's release metadata without following redirects to another origin.
-pub fn github_discovery_client() -> Result<binstalk_downloader::remote::Client> {
-	let builder = client_builder().redirect(reqwest::redirect::Policy::custom(|attempt| {
+/// A GitHub API client builder that keeps every redirect on the request's origin.
+pub fn github_api_client_builder() -> reqwest::ClientBuilder {
+	client_builder().redirect(reqwest::redirect::Policy::custom(|attempt| {
 		let previous = attempt.previous();
 		if previous.len() > 10 || previous[0].origin() != attempt.url().origin() {
-			attempt.error("GitHub discovery redirected outside its origin or too many times")
+			attempt.error("GitHub API redirected outside its origin or too many times")
 		} else {
 			attempt.follow()
 		}
-	}));
+	}))
+}
+
+/// Query GitHub's release metadata without following redirects to another origin.
+pub fn github_discovery_client() -> Result<binstalk_downloader::remote::Client> {
 	Ok(binstalk_downloader::remote::Client::from_builder(
-		builder,
+		github_api_client_builder(),
 		1000.try_into()?,
 		100.try_into()?,
 	)?)
@@ -449,6 +453,59 @@ pub mod tests {
 		});
 		// A refused response leaves nothing behind.
 		assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
+	}
+
+	#[test]
+	fn github_api_rejects_cross_origin_redirects_even_if_they_return() {
+		use tokio::{
+			io::{AsyncReadExt, AsyncWriteExt},
+			net::TcpListener,
+		};
+		runtime().unwrap().block_on(async {
+			let api = TcpListener::bind("127.0.0.1:0").await.unwrap();
+			let storage = TcpListener::bind("127.0.0.1:0").await.unwrap();
+			let api_url = format!("http://{}", api.local_addr().unwrap());
+			let storage_url = format!("http://{}", storage.local_addr().unwrap());
+			let storage_redirect = format!("{storage_url}/bundle");
+			let api_redirect = format!("{api_url}/end");
+			for (listener, redirect) in [(api, storage_redirect), (storage, api_redirect)] {
+				tokio::spawn(async move {
+					loop {
+						let (mut stream, _) = listener.accept().await.unwrap();
+						let mut request = Vec::new();
+						while !request.ends_with(b"\r\n\r\n") {
+							request.push(stream.read_u8().await.unwrap());
+						}
+						let path = std::str::from_utf8(&request).unwrap().split(' ').nth(1).unwrap();
+						let status = match path {
+							"/end" => "200 OK".into(),
+							"/same-origin" => "302 Found\r\nLocation: /end".into(),
+							_ => format!("302 Found\r\nLocation: {redirect}"),
+						};
+						stream
+							.write_all(
+								format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+									.as_bytes(),
+							)
+							.await
+							.unwrap();
+					}
+				});
+			}
+			let api = github_api_client_builder()
+				.https_only(false)
+				.no_proxy()
+				.build()
+				.unwrap();
+			let bundles = client_builder().https_only(false).no_proxy().build().unwrap();
+			let bounce = format!("{api_url}/bounce");
+			let response = bundles.get(&bounce).send().await.unwrap();
+			assert_eq!(response.url().as_str(), format!("{api_url}/end"));
+			let response = api.get(format!("{api_url}/same-origin")).send().await.unwrap();
+			assert_eq!(response.url().as_str(), format!("{api_url}/end"));
+			let error = api.get(bounce).send().await.unwrap_err();
+			assert!(error.is_redirect(), "{error}");
+		});
 	}
 
 	#[test]

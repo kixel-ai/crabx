@@ -166,20 +166,27 @@ excludes `--build` and `--allow-quickinstall`, never compiles a release with no 
 binary nor runs one a default run compiled, and background updates and launchers keep it.
 Binstalk's configured minisign checks remain enabled. Optional
 `GH_TOKEN` or `GITHUB_TOKEN` credentials raise GitHub's API rate limit for release
-discovery and attestations; they are sent only to GitHub's API, `api.github.com`. crabx downloads
-release archives without them, so releases from private GitHub repositories count as
-missing, and those crates compile.
+discovery and attestations. crabx sends the credentials only to `api.github.com`, and each
+redirect for an attestation page must stay on that HTTPS origin. External attestation bundles
+may follow redirects to other HTTPS origins and are fetched without those credentials. crabx also
+downloads release archives without them, so releases from private GitHub repositories count as
+missing and those crates compile.
 
 ### Signers and origins
 
 Workflow certificates must name the crate's repository and either that repository's
-workflow or crabx's reusable pipeline, `.github/workflows/crabx.yml` in this repository. Source refs must be tags or branches, excluding
-pull-request refs. A tag must match the asset's release tag or version. A branch names no
-release, so only the pipeline's builds may come from one, which lets it backfill published crates:
-crabx requires the pipeline's signed provenance to name the requested crate and version and a
-GitHub-hosted runner. An author's own workflow signing from a branch is an error. GitHub release
-attestations must carry GitHub's release-service identity and sign the crate's
-repository and matching release tag.
+workflow or crabx's reusable pipeline, `.github/workflows/crabx.yml` in this repository.
+
+- An author's workflow must sign from a tag. A GitHub release attestation must carry GitHub's
+  release-service identity and sign the crate's repository and release tag. In both cases, the
+  attested tag must exactly match the decoded tag of a GitHub release asset. When the asset URL
+  has no GitHub release tag, the attested tag must be `VERSION` or `vVERSION`. Every published
+  attestation must verify, so an author attestation for the same archive under a different tag
+  will fail the exact match even if another attestation matches.
+- The pipeline can sign from a branch or a tag. Its signed SLSA provenance must name the requested
+  crate and version. The Fulcio certificate and the provenance must both record
+  `runner_environment` as `github-hosted`. The triggering tag may differ from the release tag,
+  for example when the run triggered by `v1.2.3` publishes to `tool-v1.2.3` for the same commit.
 
 crabx queries attestations for one repository, the crate's `repository` after any redirect, so
 every other GitHub origin must agree with it, or it is an error. A `pkg-url`, initial archive URL,
@@ -187,9 +194,12 @@ or redirect that downloads from a different GitHub repository fails, as does a G
 CDN URL (`release-assets.githubusercontent.com`) that no `github.com` release URL redirected
 to directly. A crate whose `repository` is not on GitHub, or redirects into it, may serve releases
 from GitHub only when its own `pkg-url` names that repository itself, not through `{ repo }`. A crate with no `repository` whose
-`pkg-url` names a GitHub release is attested in that repository. A GitHub release
-archive counts as the requested version's only when the release it comes from, after any
-redirect, is tagged with that version (such as `v1.2.3` or `tool-v1.2.3`); one from
+`pkg-url` names a GitHub release is attested in that repository. A GitHub asset URL supplies a
+tag when its path starts with `/<owner>/<repo>/releases/download/<tag>/<asset>` and both the tag
+and asset segments are present and nonempty. A repository file URL with `releases/download`
+deeper in its path supplies no tag. A GitHub release archive counts as the requested version's
+only when the release it comes from, after any redirect, is tagged with that version (such as
+`v1.2.3` or `tool-v1.2.3`); one from
 `releases/latest/download` or a rolling tag like `nightly` that holds another version is no
 usable prebuilt binary. The verified result
 stays with the cached entry; a pinned, cached invocation makes no network request and
@@ -274,6 +284,10 @@ five-minute total timeout and a 30-second read timeout.
 version gets attested binaries crabx runs. It takes no options, reads origin's
 default branch from git, and never overwrites a different existing file. Run a crate
 named `init` as `crabx init@VERSION`.
+
+The pipeline skips crates.io discovery and release backfills for crates whose current manifest
+sets `publish = false` or lists registries without `crates-io`, including `publish = []`. A
+workspace-inherited `publish` setting keeps the manifest eligible for discovery.
 
 crabx.kixel.me has the same setup without a terminal: enter `owner/repo` or the repository's GitHub URL
 and it opens GitHub's new-file editor on the default branch with that workflow filled in. It checks the
