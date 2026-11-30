@@ -92,14 +92,24 @@ build='[0-9A-Za-z-]+'
 echo "$version" | grep -Eq "^$num\\.$num\\.$num(-$pre(\\.$pre)*)?(\\+$build(\\.$build)*)?\$" ||
     fail "invalid version $version; expected MAJOR.MINOR.PATCH as SemVer 2.0.0 defines it"
 # 0.2.0 is the first version with `crabx install`; before it, `crabx install CRATE` would run a crate.
+old=false
 case $version in
-    0.0.* | 0.1.*) [ $# -eq 0 ] || fail "crabx $version cannot install crates; use 0.2.0 or later" ;;
+    0.0.* | 0.1.*)
+        [ $# -eq 0 ] || fail "crabx $version cannot install crates; use 0.2.0 or later"
+        old=true
+        ;;
 esac
 dir=${CRABX_INSTALL_DIR:-$HOME/.local/bin}
 name=crabx-$target-v$version
 url=https://github.com/kixel-ai/crabx/releases/download/crabx-v$version/$name.tgz
 
-temp=$(mktemp -d)
+if "$old"; then
+    temp=$(mktemp -d)
+else
+    # The extracted crabx must run even when the system's temporary directory is mounted noexec.
+    mkdir -p "$dir"
+    temp=$(mktemp -d "$dir/.crabx.XXXXXX")
+fi
 staged=
 # Remove what is staged on any exit, including an interrupt, but never the installed binary.
 cleanup() {
@@ -113,23 +123,22 @@ trap 'exit 129' HUP
 echo "crabx install: downloading crabx $version for $target" >&2
 curl --proto '=https' --tlsv1.2 -fsSL "$url" -o "$temp/crabx.tgz" || fail "cannot download $url; crabx $version's binaries may not be released yet"
 tar -xzf "$temp/crabx.tgz" -C "$temp" "$name/crabx"
-case $version in
-    0.0.* | 0.1.*)
-        mkdir -p "$dir"
-        # Stage in $dir, so the final rename stays on one filesystem and a running crabx keeps its old file.
-        staged=$(mktemp "$dir/.crabx.XXXXXX")
-        mv "$temp/$name/crabx" "$staged"
-        chmod 755 "$staged"
-        mv "$staged" "$dir/crabx"
-        staged=
-        echo "crabx install: installed $dir/crabx" >&2
-        case ":$PATH:" in
-            *":$dir:"*) ;;
-            *) echo "crabx install: add $dir to PATH to run crabx" >&2 ;;
-        esac
-        ;;
-    *) "$temp/$name/crabx" install || fail "crabx install failed" ;;
-esac
+if "$old"; then
+    mkdir -p "$dir"
+    # Stage in $dir, so the final rename stays on one filesystem and a running crabx keeps its old file.
+    staged=$(mktemp "$dir/.crabx.XXXXXX")
+    mv "$temp/$name/crabx" "$staged"
+    chmod 755 "$staged"
+    mv "$staged" "$dir/crabx"
+    staged=
+    echo "crabx install: installed $dir/crabx" >&2
+    case ":$PATH:" in
+        *":$dir:"*) ;;
+        *) echo "crabx install: add $dir to PATH to run crabx" >&2 ;;
+    esac
+else
+    "$temp/$name/crabx" install || fail "crabx install failed"
+fi
 # One crate at a time, as `crabx install` takes one, stopping at the first failure.
 for spec in "$@"; do
     echo "crabx install: crabx install $spec" >&2

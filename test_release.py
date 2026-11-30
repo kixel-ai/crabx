@@ -467,7 +467,7 @@ fi
 echo "$*" >> "{self.installs}"
 dir=${{CRABX_INSTALL_DIR:-$HOME/.local/bin}}
 if [ "$#" -eq 1 ]; then
-    [ "$0" != "$dir/crabx" ]
+    case $0 in "$dir"/*/crabx) ;; *) exit 2 ;; esac
     mkdir -p "$dir"
     cp "$0" "$dir/crabx"
 else
@@ -534,7 +534,7 @@ fi
         result = self.install("a")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("crabx install failed", result.stderr)
-        self.assertFalse((self.temp / "home/.local/bin/crabx").exists())
+        self.assertEqual(list((self.temp / "home/.local/bin").glob("*")), [])
         self.assertEqual(list(self.tmp.iterdir()), [])
 
     def test_the_first_failing_crate_is_named_and_stops_the_rest(self):
@@ -581,6 +581,7 @@ fi
         dir = self.temp / "dir with spaces"
         result = self.install(CRABX_VERSION=version, CRABX_INSTALL_DIR=str(dir))
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([path.name for path in dir.iterdir()], ["crabx"])
         self.assertEqual(subprocess.run([dir / "crabx"], capture_output=True, text=True).stdout, f"crabx {version}\n")
         self.assertEqual(self.installs.read_text().splitlines(), ["install"])
 
