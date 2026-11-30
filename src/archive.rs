@@ -5,7 +5,7 @@
 //! guards are written.
 
 use anyhow::{Context, Result, bail, ensure};
-use binstalk::manifests::cargo_toml_binstall::{CompressionFmt, PkgFmt, PkgFmtDecomposed, TarBasedFmt};
+use binstalk_types::cargo_toml_binstall::{CompressionFmt, PkgFmt, PkgFmtDecomposed, TarBasedFmt};
 use std::{
 	cell::Cell,
 	collections::HashSet,

@@ -16,6 +16,7 @@ mod quickinstall;
 pub use quickinstall::*;
 
 mod common;
+pub(crate) use common::AutoAbortJoinHandle;
 use common::*;
 
 mod signing;
@@ -40,18 +41,16 @@ pub struct InvalidPkgFmtError {
 	pub reason: &'static &'static str,
 }
 
-#[derive(Debug, ThisError, miette::Diagnostic)]
+#[derive(Debug, ThisError)]
 #[non_exhaustive]
 pub enum FetchError {
 	#[error(transparent)]
 	Download(#[from] DownloadError),
 
 	#[error("Failed to parse template: {0}")]
-	#[diagnostic(transparent)]
 	TemplateParse(#[from] leon::ParseError),
 
 	#[error("Failed to render template: {0}")]
-	#[diagnostic(transparent)]
 	TemplateRender(#[from] leon::RenderError),
 
 	#[error("invalid pkg-url; use --build to compile explicitly")]

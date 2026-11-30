@@ -82,7 +82,7 @@ impl Cache {
 	// attestation policy, or were built by Cargo in the caller's directory. They stay as 0.1 wrote them.
 	fn under(cache_dir: &Path, spec: &Spec, mode: &str) -> Self {
 		let name = spec.name.to_ascii_lowercase();
-		let host = |layout: &str| cache_dir.join("crabx").join(layout).join(binstalk::TARGET);
+		let host = |layout: &str| cache_dir.join("crabx").join(layout).join(env!("TARGET"));
 		let root = host("v2").join(mode).join(&name);
 		// Every layout and mode that can hold a verified author release, 0.1's included.
 		let caches = ["v2", "v1"]
@@ -279,7 +279,7 @@ mod tests {
 		let legacy = |mode: &str| {
 			temp.path()
 				.join("crabx/v1")
-				.join(binstalk::TARGET)
+				.join(env!("TARGET"))
 				.join(mode)
 				.join("tool")
 		};
@@ -297,7 +297,7 @@ mod tests {
 				cache.root,
 				temp.path()
 					.join("crabx/v2")
-					.join(binstalk::TARGET)
+					.join(env!("TARGET"))
 					.join(mode)
 					.join("tool")
 			);

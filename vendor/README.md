@@ -10,6 +10,8 @@ and its unit tests omitted. Its license is also GPL-3.0-only.
 
 Local changes:
 
+- Use standard error chains for fetch errors because crabx reports them through `anyhow`.
+- Share the abort-on-drop task handle with crabx so a discovery timeout cancels its task.
 - Download the found package into a file crabx stages instead of extracting it, so crabx checks
   attestations and unpacks it within its own budgets only after the signature passes. The
   archive, signature files, and quickinstall's target list are read within fixed byte limits.

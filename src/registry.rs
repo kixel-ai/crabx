@@ -5,7 +5,7 @@
 
 use crate::{archive::Limited, index, network};
 use anyhow::{Context, Result, ensure};
-use binstalk::manifests::cargo_toml_binstall::Meta;
+use binstalk_types::cargo_toml_binstall::Meta;
 use cargo_toml::{AbstractFilesystem, Manifest};
 use semver::Version;
 use serde::Deserialize;
