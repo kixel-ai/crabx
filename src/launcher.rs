@@ -119,20 +119,14 @@ pub fn install(args: Vec<OsString>) -> Result<()> {
 			Ok(spec)
 		})
 		.collect::<Result<Vec<_>>>()?;
-	let mut installed = Ok(());
-	let mut any = false;
-	for (krate, spec) in crates.iter().zip(&specs) {
-		installed = install_crate(&dir, &parsed, options, krate, spec);
-		if installed.is_err() {
-			break;
+	for (index, (krate, spec)) in crates.iter().zip(&specs).enumerate() {
+		install_crate(&dir, &parsed, options, krate, spec)?;
+		// Once the first launcher exists, so an interrupted or failed later crate still leaves it usable.
+		if index == 0 {
+			on_path(&dir)?;
 		}
-		any = true;
 	}
-	// The launchers installed before a failure still need the directory on PATH.
-	if any {
-		on_path(&dir)?;
-	}
-	installed
+	Ok(())
 }
 
 /// Put a launcher in `dir` that runs `krate`, parsed as `spec`, with crabx's `options`.
@@ -215,7 +209,10 @@ fn install_crate(dir: &Path, parsed: &cli::Args, options: &[String], krate: &str
 	if young {
 		let (name, version) = (&spec.name, &record.version);
 		// The install's own options, so following either keeps what the launcher runs and how.
-		let options = options.iter().map(|option| format!("{option} ")).collect::<String>();
+		let options = options
+			.iter()
+			.map(|option| format!("{} ", quote(option)))
+			.collect::<String>();
 		eprintln!(
 			"crabx install: CRABX_MINIMUM_RELEASE_AGE={age} chose {name}@{version}, which is younger than the default \
 			 {}; the launcher keeps no environment variables, so a run without it skips releases that young. Pin \
@@ -245,7 +242,7 @@ pub fn list() -> Result<()> {
 			out,
 			"{name}  {}  crabx {}{status}",
 			launcher.path.display(),
-			launcher.args.join(" ")
+			launcher.args.iter().map(|arg| quote(arg)).collect::<Vec<_>>().join(" ")
 		)?;
 	}
 	Ok(())
@@ -258,14 +255,22 @@ pub fn uninstall(names: Vec<String>) -> Result<()> {
 	let launchers = names
 		.iter()
 		.map(|name| {
-			let mut name = name.to_ascii_lowercase();
-			// `crabx list` shows a Windows launcher's file name, `.exe` and all.
-			if let Some(stem) = name.strip_suffix(EXE) {
-				name = stem.to_owned();
+			let lower = name.to_ascii_lowercase();
+			// The recorded name, else the Windows file name `crabx list` shows, `.exe` and all.
+			for name in [
+				Some(lower.as_str()),
+				lower.strip_suffix(EXE).filter(|_| !EXE.is_empty()),
+			]
+			.into_iter()
+			.flatten()
+			{
+				if valid(name)
+					&& let Some(launcher) = Launcher::load(name)?
+				{
+					return Ok((name.to_owned(), launcher));
+				}
 			}
-			let launcher = if valid(&name) { Launcher::load(&name)? } else { None }
-				.with_context(|| format!("no launcher is named {name:?}; `crabx list` shows those crabx installed"))?;
-			Ok((name, launcher))
+			bail!("no launcher is named {name:?}; `crabx list` shows those crabx installed")
 		})
 		.collect::<Result<Vec<_>>>()?;
 	for (name, launcher) in launchers {
@@ -290,6 +295,17 @@ pub fn uninstall(names: Vec<String>) -> Result<()> {
 		Launcher::forget(&name)?;
 	}
 	Ok(())
+}
+
+/// `arg` as a shell word: unchanged when plain, else single-quoted.
+fn quote(arg: &str) -> std::borrow::Cow<'_, str> {
+	let plain = |c: char| c.is_ascii_alphanumeric() || "@%+=:,./_-".contains(c);
+	if !arg.is_empty() && arg.chars().all(plain) {
+		return arg.into();
+	}
+	// PowerShell doubles a single quote inside one; POSIX shells close, escape, and reopen.
+	let escaped = if cfg!(windows) { "''" } else { r"'\''" };
+	format!("'{}'", arg.replace('\'', escaped)).into()
 }
 
 /// Whether `name` can be a launcher's name: a binary's file name, which `args` can look up again.
@@ -749,6 +765,15 @@ if (($path -split ';') -notcontains $dir) {
 
 #[cfg(test)]
 mod tests {
+	#[test]
+	fn quote_keeps_plain_words_and_quotes_the_rest() {
+		assert_eq!(super::quote("--bin=moq-relay"), "--bin=moq-relay");
+		assert_eq!(super::quote("my tool"), "'my tool'");
+		assert_eq!(super::quote(""), "''");
+		#[cfg(unix)]
+		assert_eq!(super::quote("it's"), r"'it'\''s'");
+	}
+
 	#[test]
 	fn sha256_is_lowercase_hex() {
 		let temp = tempfile::tempdir().unwrap();
