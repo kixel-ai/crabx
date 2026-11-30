@@ -38,7 +38,7 @@ fn writes_the_caller_for_origins_default_branch() {
 	let written = fs::read_to_string(repo.join(".github/workflows/binaries.yml")).unwrap();
 	assert!(written.contains("    branches: ['trunk']\n"));
 	assert!(written.contains(
-		"uses: kixel-ai/crabx/.github/workflows/crabx.yml@2f3208aa4695fd1517a12f7a8891980f67d039d3 # pipeline-v1.1.0\n"
+		"uses: kixel-ai/crabx/.github/workflows/crabx.yml@b5963cf818c7a21321958d9667f6f046fc17f3a6 # pipeline-v1.2.0\n"
 	));
 	// Only the caller changed.
 	let status = Command::new("git")

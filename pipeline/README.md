@@ -5,8 +5,8 @@ Linux, musl Linux, macOS, and Windows. Linux uses cargo-zigbuild: GNU builds lin
 glibc 2.28, and musl builds link statically, so they run on any Linux, including
 Alpine and older glibc; a musl binary naming a program interpreter fails its build.
 Musl archives start with `pipeline-v1.1.0`; earlier pins build only the other six targets.
-A crate can rule a target out, as [below](#targets-a-crate-rules-out); that starts with the
-first pipeline release that holds it.
+A crate can rule a target out, as [below](#targets-a-crate-rules-out); that starts with
+`pipeline-v1.2.0`.
 On glibc hosts, crabx and binstall pick the GNU build first. Each archive
 contains every binary, under binstall's default directory and filename. Builds
 use all crate features so binaries with required features are included; mutually
@@ -48,7 +48,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    uses: kixel-ai/crabx/.github/workflows/crabx.yml@2f3208aa4695fd1517a12f7a8891980f67d039d3 # pipeline-v1.1.0
+    uses: kixel-ai/crabx/.github/workflows/crabx.yml@b5963cf818c7a21321958d9667f6f046fc17f3a6 # pipeline-v1.2.0
 ```
 
 `crabx init` fills in origin's default branch and pins this release's immutable
@@ -68,7 +68,7 @@ commit or later, the first to hold it:
 ```yaml
 jobs:
   check:
-    uses: kixel-ai/crabx/.github/workflows/crabx-dry-run.yml@2f3208aa4695fd1517a12f7a8891980f67d039d3 # pipeline-v1.1.0
+    uses: kixel-ai/crabx/.github/workflows/crabx-dry-run.yml@b5963cf818c7a21321958d9667f6f046fc17f3a6 # pipeline-v1.2.0
   publish:
     needs: check
     # ...cargo publish
