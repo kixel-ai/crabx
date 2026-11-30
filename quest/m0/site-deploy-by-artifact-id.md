@@ -31,10 +31,14 @@ Implementation notes:
   - `POST /repos/{owner}/{repo}/pages/deployments` with `artifact_id`,
     `pages_build_version` (`github.sha`), and `oidc_token`, using `GITHUB_TOKEN`'s
     `pages: write`;
-  - polls `GET /repos/{owner}/{repo}/pages/deployments/{id}` until `succeed` or a failure
-    status, failing the job with the status on failure or after a bounded deadline, and
-    cancelling the deployment (`POST .../pages/deployments/{id}/cancel`) on timeout;
-  - sets the environment `url` from the response's `page_url`.
+  - polls `GET /repos/{owner}/{repo}/pages/deployments/{id}` until `succeed` or a final
+    failure (`deployment_failed`, `deployment_content_failed`, `deployment_cancelled`,
+    `deployment_lost`), failing the job with the status on failure or after a bounded deadline
+    (`deploy-pages` caps it at 10 minutes), and cancelling the deployment
+    (`POST .../pages/deployments/{id}/cancel`) on timeout. Every other status, including
+    `deployment_attempt_error` (Pages retries it itself), keeps polling;
+  - outputs the create response's `page_url` as `page_url`, which the job's environment `url`
+    already reads from the `deploy` step.
 - Keep the job's permissions, `concurrency`, and `persist-credentials: false` unchanged, and
   never echo the OIDC token.
 - Pages deploys only from main, so the first real run is the merge push. Validate before
