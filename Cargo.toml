@@ -9,7 +9,7 @@ homepage = "https://crabx.kixel.me"
 license = "GPL-3.0-only"
 # The npm packages, installers, pipeline, and quests ship from the repository, not inside the
 # crate; the pipeline README is the caller a test checks `crabx init` writes.
-include = ["/LICENSE", "/README.md", "/pipeline/README.md", "/src", "/tests", "/vendor"]
+include = ["/LICENSE", "/README.md", "/build.rs", "/pipeline/README.md", "/src", "/tests", "/vendor"]
 
 [workspace]
 
@@ -22,7 +22,7 @@ binstalk-types = "0.12.0"
 bzip2 = "0.6.1"
 bytes = "1.12.1"
 compact_str = "0.10.0"
-# Already in the tree through binstalk-registry; crabx reads crates.io's manifests itself to bound them.
+# Parse crates.io manifests after bounding their size in crabx.
 cargo_toml = "1.0.1"
 either = "1.19.0"
 # The decoders binstalk-downloader extracts with, already in the tree, so crabx can unpack within budgets.
@@ -31,7 +31,6 @@ itertools = "0.15.0"
 leon = "3.0.3"
 leon-macros = "1.0.4"
 liblzma = "0.4.9"
-miette = "7.6.0"
 minisign-verify = "0.3.0"
 percent-encoding = "2.3.2"
 rc-zip-sync = "4.4.2"
@@ -43,10 +42,9 @@ tracing = "0.1.44"
 url = "2.5.8"
 zstd = { version = "0.14.4", default-features = false }
 anyhow = "1.0.104"
-binstalk = { version = "0.32.0", default-features = false, features = ["rustls", "static", "zlib-rs"] }
 clap = { version = "4.6", features = ["derive"] }
 directories = "6.0.0"
-# Already in the tree through binstalk-registry, with the same features.
+# Read and write release timestamps in the local index.
 jiff = { version = "1.0.2", default-features = false, features = ["std"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"] }
 semver = { version = "1.0.28", features = ["serde"] }

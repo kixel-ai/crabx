@@ -4,8 +4,8 @@ use crate::{
 	cargo,
 	cli::Args,
 	fetchers::{
-		Data, FetchContext, Fetcher, GhCrateMeta, QuickInstall, SignaturePolicy, TargetArchOverride, TargetData,
-		TargetDataErased,
+		AutoAbortJoinHandle, Data, FetchContext, Fetcher, GhCrateMeta, QuickInstall, SignaturePolicy,
+		TargetArchOverride, TargetData, TargetDataErased,
 	},
 	network, origin,
 	ratchet::Ratchet,
@@ -14,7 +14,6 @@ use crate::{
 	trust,
 };
 use anyhow::{Context, Result, bail, ensure};
-use binstalk::helpers::tasks::AutoAbortJoinHandle;
 use binstalk_bins::{self as bins, BinFile};
 use binstalk_downloader::remote;
 use binstalk_git_repo_api::gh_api_client::GhApiClient;
@@ -56,11 +55,11 @@ async fn install(cache: &Cache, name: &str, version: &Version, args: &Args) -> R
 				ensure!(
 					!args.require_attestation,
 					"no usable prebuilt release for {name}@{version} on {}, and --require-attestation refuses to compile it",
-					binstalk::TARGET
+					env!("TARGET")
 				);
 				eprintln!(
 					"crabx: no usable prebuilt release for {name}@{version} on {}; compiling it with cargo install",
-					binstalk::TARGET
+					env!("TARGET")
 				);
 			}
 			let mut record = build(stage.path(), name, version)?;
@@ -247,7 +246,7 @@ async fn fetch_package(
 	for (name, fetcher) in candidates {
 		let found = tokio::time::timeout(
 			Duration::from_secs(30),
-			AutoAbortJoinHandle::new(fetcher.clone().find()),
+			AutoAbortJoinHandle::new(fetcher.clone().find()).join(),
 		)
 		.await
 		.context("release discovery timed out")?;
@@ -452,7 +451,7 @@ fn build(stage: &Path, name: &str, version: &Version) -> Result<Record> {
 		.arg(name)
 		.arg("--locked")
 		.arg("--target")
-		.arg(binstalk::TARGET)
+		.arg(env!("TARGET"))
 		.arg("--root")
 		.arg(stage)
 		.arg("--index")
@@ -557,7 +556,7 @@ fn ordered<'a, N, D, T>(names: &'a [(N, D)], tiers: &'a [Vec<T>]) -> impl Iterat
 
 /// The targets this host runs, in tiers from most to least preferred.
 fn host_targets() -> Vec<Vec<String>> {
-	let mut tiers = vec![vec![binstalk::TARGET.to_owned()]];
+	let mut tiers = vec![vec![env!("TARGET").to_owned()]];
 	if cfg!(target_os = "macos") {
 		// A crate-named universal archive still beats a binary-named native one.
 		tiers[0].extend([
@@ -566,7 +565,7 @@ fn host_targets() -> Vec<Vec<String>> {
 		]);
 	}
 	// A static musl build runs on any glibc host, so it serves crates that ship no gnu one.
-	let musl = match binstalk::TARGET {
+	let musl = match env!("TARGET") {
 		"x86_64-unknown-linux-gnu" => Some("x86_64-unknown-linux-musl"),
 		"aarch64-unknown-linux-gnu" => Some("aarch64-unknown-linux-musl"),
 		_ => None,
@@ -600,7 +599,7 @@ mod tests {
 				("bin", "universal")
 			]
 		);
-		let expected: &[&[&str]] = match binstalk::TARGET {
+		let expected: &[&[&str]] = match env!("TARGET") {
 			"x86_64-unknown-linux-gnu" => &[&["x86_64-unknown-linux-gnu"], &["x86_64-unknown-linux-musl"]],
 			"aarch64-unknown-linux-gnu" => &[&["aarch64-unknown-linux-gnu"], &["aarch64-unknown-linux-musl"]],
 			"aarch64-apple-darwin" => &[&[
@@ -665,7 +664,7 @@ mod tests {
 		assert!(elf_interpreter(&path, musl).is_err());
 		if cfg!(all(target_os = "linux", target_env = "gnu")) {
 			// This test binary links glibc dynamically.
-			assert!(elf_interpreter(&std::env::current_exe().unwrap(), binstalk::TARGET).unwrap());
+			assert!(elf_interpreter(&std::env::current_exe().unwrap(), env!("TARGET")).unwrap());
 		}
 	}
 
@@ -683,7 +682,7 @@ mod tests {
 		crate::network::runtime().unwrap().block_on(async {
 			let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
 			let address = listener.local_addr().unwrap();
-			let gnu = binstalk::TARGET;
+			let gnu = env!("TARGET");
 			let musl = gnu.replace("-gnu", "-musl");
 			let machine = if cfg!(target_arch = "aarch64") { 183 } else { 62 };
 			let binary = elf(machine, 1);
@@ -837,15 +836,15 @@ pkg-url = "http://{address}/{url}"
 	#[test]
 	fn author_layouts_include_nested_bin_and_respect_metadata() {
 		let temp = tempfile::tempdir().unwrap();
-		let target = TargetTriple::from_str(binstalk::TARGET).unwrap();
-		let directory = format!("moq-cli-v0.14.16-{}", binstalk::TARGET);
+		let target = TargetTriple::from_str(env!("TARGET")).unwrap();
+		let directory = format!("moq-cli-v0.14.16-{}", env!("TARGET"));
 		let nested = temp.path().join(&directory).join("bin");
 		fs::create_dir_all(&nested).unwrap();
 		let name = format!("moq{}", std::env::consts::EXE_SUFFIX);
 		fs::write(nested.join(&name), b"native binary fixture").unwrap();
 		let mut data = bins::Data {
 			name: "moq-cli",
-			target: binstalk::TARGET,
+			target: env!("TARGET"),
 			version: "0.14.16",
 			repo: None,
 			meta: PkgMeta::default(),
@@ -875,7 +874,7 @@ pkg-url = "http://{address}/{url}"
 		assert_eq!(source(&data), direct);
 		// A differently named binary can also name the release's enclosing directory.
 		fs::remove_dir_all(temp.path().join(&directory)).unwrap();
-		let alternate = temp.path().join(format!("moq-v0.14.16-{}", binstalk::TARGET));
+		let alternate = temp.path().join(format!("moq-v0.14.16-{}", env!("TARGET")));
 		fs::create_dir_all(alternate.join("bin")).unwrap();
 		fs::write(alternate.join("bin").join(&name), b"alternate nested fixture").unwrap();
 		assert_eq!(source(&data), alternate.join("bin").join(&name));
@@ -922,8 +921,8 @@ pkg-url = "http://{address}/{url}"
 		fn source(&self) -> Option<fetchers::Source> {
 			self.receipt.as_ref().map(|receipt| receipt.source.clone())
 		}
-		fn pkg_fmt(&self) -> binstalk::manifests::cargo_toml_binstall::PkgFmt {
-			binstalk::manifests::cargo_toml_binstall::PkgFmt::Tgz
+		fn pkg_fmt(&self) -> binstalk_types::cargo_toml_binstall::PkgFmt {
+			binstalk_types::cargo_toml_binstall::PkgFmt::Tgz
 		}
 		fn target_meta(&self) -> PkgMeta {
 			self.target.meta.clone()
@@ -997,9 +996,9 @@ pkg-url = "http://{address}/{url}"
 				sha256: [0; 32],
 			}),
 			target: Arc::new(TargetData {
-				target: binstalk::TARGET.to_owned(),
+				target: env!("TARGET").to_owned(),
 				meta,
-				target_related_info: TargetTriple::from_str(binstalk::TARGET).unwrap(),
+				target_related_info: TargetTriple::from_str(env!("TARGET")).unwrap(),
 			}),
 		}
 	}
