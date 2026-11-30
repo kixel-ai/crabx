@@ -56,6 +56,9 @@ tempfile = "3.27.0"
 tokio = { version = "1.52.3", features = ["rt", "time"] }
 
 [dev-dependencies]
+# Mint a throwaway Sigstore instance for the differential tests against `gh attestation verify`.
+aws-lc-rs = "1.19.0"
+base64 = "0.23.1"
 tokio = { version = "1.52.3", features = ["test-util"] }
 
 [target.'cfg(unix)'.dependencies]
