@@ -151,7 +151,7 @@ else
     esac
     "$bootstrap" install || fail "crabx install failed"
 fi
-# One crate at a time, as `crabx install` takes one, stopping at the first failure.
+# One crate at a time, as an older crabx that CRABX_VERSION can choose takes only one, stopping at the first failure.
 for spec in "$@"; do
     echo "crabx install: crabx install $spec" >&2
     "$dir/crabx" install "$spec" || fail "crabx install $spec failed"

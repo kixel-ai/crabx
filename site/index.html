@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- GitHub Pages sends no custom headers, so the policy lives here: the page loads nothing from another origin. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; connect-src 'self' https://api.github.com">
-<title>crabx: stop compiling Rust CLIs from source</title>
+<title>crabx: stop compiling Rust</title>
 <meta name="description" content="crabx runs a crates.io CLI from prebuilt releases. Works with any repo that supports cargo-binstall.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
@@ -15,13 +15,13 @@
 <link rel="preload" href="fonts/SpaceGrotesk.woff2" as="font" type="font/woff2" crossorigin>
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://crabx.kixel.me/">
-<meta property="og:title" content="crabx: stop compiling Rust CLIs from source">
+<meta property="og:title" content="crabx: stop compiling Rust">
 <meta property="og:description" content="crabx runs a crates.io CLI from prebuilt releases. Works with any repo that supports cargo-binstall.">
 <!-- og.png is a 1200x630 screenshot of this page's top; retake it after changing that part. -->
 <meta property="og:image" content="https://crabx.kixel.me/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="crabx: stop compiling Rust CLIs from source.">
+<meta property="og:image:alt" content="crabx: stop compiling Rust.">
 <meta name="twitter:card" content="summary_large_image">
 </head>
 <body>
@@ -41,34 +41,62 @@
 <main>
 <section class="hero">
   <p class="eyebrow">For Rust CLIs</p>
-  <h1>Stop compiling Rust CLIs from source</h1>
+  <h1>Stop compiling Rust</h1>
   <p class="lede"><code>crabx &lt;crate&gt;</code> runs a crates.io CLI from prebuilt releases.
   Works with any repo that supports <a href="https://github.com/cargo-bins/cargo-binstall">cargo-binstall</a>.</p>
 
-  <div class="install">
+  <!-- Radio tabs, so switching works without site.js. Each group's inputs come before its tabs
+       and panels, in the same order, as style.css pairs them by position. -->
+  <div class="install tabbed">
+    <input type="radio" name="install" id="install-npm" checked>
+    <input type="radio" name="install" id="install-unix">
+    <input type="radio" name="install" id="install-windows">
+    <input type="radio" name="install" id="install-cargo">
+    <div class="tabs" role="presentation">
+      <label for="install-npm">NPM</label>
+      <label for="install-unix">macOS / Linux</label>
+      <label for="install-windows">Windows</label>
+      <label for="install-cargo">Cargo</label>
+    </div>
     <div class="run">
-      <pre><code><span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">npx</span> @kixel/crabx@latest install</span></code></pre>
+      <pre class="cmd"><code><span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">npx</span> @kixel/crabx@latest install crabx</span></code></pre>
+      <pre class="cmd"><code><span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">curl</span> <span class="tk-flag">--proto</span> '=https' <span class="tk-flag">--tlsv1.2</span> <span class="tk-flag">-fsSL</span> <span class="tk-url">https://crabx.kixel.me/install.sh</span> <span class="tk-op">|</span> <span class="tk-bin">sh</span></span></code></pre>
+      <pre class="cmd"><code><span class="tk-prompt">&gt; </span><span class="sel"><span class="tk-bin">powershell</span> <span class="tk-flag">-ExecutionPolicy</span> Bypass <span class="tk-flag">-c</span> "<span class="tk-bin">curl.exe</span> <span class="tk-flag">--proto</span> '=https' <span class="tk-flag">--tlsv1.2</span> <span class="tk-flag">-fsSL</span> <span class="tk-url">https://crabx.kixel.me/install.ps1</span> <span class="tk-op">|</span> Out-String <span class="tk-op">|</span> <span class="tk-bin">iex</span>"</span></code></pre>
+      <pre class="cmd"><code><span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">cargo</span> install crabx</span></code></pre>
       <button class="copy" type="button" hidden>Copy</button>
-    </div>
-    <p class="also">Installs the native crabx binary, so nothing after this needs Node. On macOS and
-    Linux, add <code>~/.local/bin</code> to your PATH if it says so; on Windows, open a new
-    terminal. Or install it with:</p>
-    <div class="run more">
-      <pre><code><span class="d"># macOS / Linux</span>
-<span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">curl</span> <span class="tk-flag">--proto</span> '=https' <span class="tk-flag">--tlsv1.2</span> <span class="tk-flag">-fsSL</span> <span class="tk-url">https://crabx.kixel.me/install.sh</span> <span class="tk-op">|</span> <span class="tk-bin">sh</span></span>
-<span class="d"># Windows</span>
-<span class="tk-prompt">&gt; </span><span class="sel"><span class="tk-bin">powershell</span> <span class="tk-flag">-ExecutionPolicy</span> Bypass <span class="tk-flag">-c</span> "<span class="tk-bin">curl.exe</span> <span class="tk-flag">--proto</span> '=https' <span class="tk-flag">--tlsv1.2</span> <span class="tk-flag">-fsSL</span> <span class="tk-url">https://crabx.kixel.me/install.ps1</span> <span class="tk-op">|</span> Out-String <span class="tk-op">|</span> <span class="tk-bin">iex</span>"</span>
-<span class="d"># Anywhere with a Rust toolchain</span>
-<span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">cargo</span> install crabx</span></code></pre>
-    </div>
-    <p class="also">Then run any crate:</p>
-    <div class="run more">
-      <pre><code><span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">crabx</span> ripgrep TODO</span>
-<span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">crabx</span> hyperfine 'sleep 0.1'</span>
-<span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">crabx</span> install just</span>  <span class="d"># puts `just` on your PATH</span></code></pre>
     </div>
   </div>
   <p class="note">crabx itself is prebuilt for x86_64 and arm64 on Linux (glibc 2.28 or later), macOS, and Windows.</p>
+
+  <p class="also">Stop writing slow JavaScript CLIs just for <code>npx</code>. Use <code>crabx</code> instead.</p>
+  <div class="tabbed">
+    <input type="radio" name="run" id="run-crabx" checked>
+    <input type="radio" name="run" id="run-npx">
+    <div class="tabs" role="presentation">
+      <label for="run-crabx">crabx</label>
+      <label for="run-npx">npx</label>
+    </div>
+    <div class="run more">
+      <pre class="cmd"><code><span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">crabx</span> ripgrep TODO</span>
+<span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">crabx</span> hyperfine 'sleep 0.1'</span></code></pre>
+      <pre class="cmd"><code><span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">npx</span> @kixel/crabx@latest ripgrep TODO</span>
+<span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">npx</span> @kixel/crabx@latest hyperfine 'sleep 0.1'</span></code></pre>
+    </div>
+  </div>
+
+  <p class="also">Or install a tool:</p>
+  <div class="tabbed">
+    <input type="radio" name="tool" id="tool-crabx" checked>
+    <input type="radio" name="tool" id="tool-npx">
+    <div class="tabs" role="presentation">
+      <label for="tool-crabx">crabx</label>
+      <label for="tool-npx">npx</label>
+    </div>
+    <div class="run more">
+      <pre class="cmd"><code><span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">crabx</span> install just</span>  <span class="d"># puts `just` on your PATH</span></code></pre>
+      <pre class="cmd"><code><span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">npx</span> @kixel/crabx@latest install just</span>  <span class="d"># puts `just` on your PATH</span></code></pre>
+    </div>
+  </div>
 </section>
 
 <section class="how" aria-labelledby="how">
@@ -78,7 +106,7 @@
       <span class="num">01</span>
       <h3>Find</h3>
       <p>Looks up the crate on crates.io and finds the binary <strong>its own repository
-      released</strong>, the same way cargo-binstall does.</p>
+      released</strong>, using pre-built releases from the maintainer.</p>
     </li>
     <li>
       <span class="num">02</span>
@@ -93,15 +121,6 @@
       background</strong> for next time.</p>
     </li>
   </ol>
-  <p class="fine">crabx never hosts builds; a crate's repository opts in by publishing them.
-  No prebuilt release for your platform? crabx compiles it with <code>cargo install</code>
-  instead. Lame, but better than not working.</p>
-</section>
-
-<section class="motivation" aria-labelledby="motivation">
-  <h2 id="motivation">Motivation</h2>
-  <p class="lede">I was tempted to make a new CLI tool in JavaScript just for <code>npx</code>.
-  Fuck that. Write it in Rust, and pre-compile binaries so it launches just as fast.</p>
 </section>
 
 <section class="security" aria-labelledby="security">
@@ -122,6 +141,9 @@
     <li>Third-party builds from cargo-quickinstall are off unless you pass
     <code>--allow-quickinstall</code>.</li>
   </ul>
+  <p class="fine">crabx never hosts builds; a crate's repository opts in by publishing them.
+  No prebuilt release for your platform? crabx compiles it with <code>cargo install</code>
+  instead. Lame, but better than not working.</p>
 </section>
 
 <section class="authors" aria-labelledby="authors">

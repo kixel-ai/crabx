@@ -98,3 +98,20 @@ fn refuses_a_symlink_out_of_the_repository() {
 	assert!(String::from_utf8_lossy(&output.stderr).contains("not a directory inside the repository"));
 	assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
 }
+
+#[test]
+fn help_describes_it() {
+	let output = Command::new(env!("CARGO_BIN_EXE_crabx"))
+		.args(["init", "--help"])
+		.output()
+		.unwrap();
+	assert!(output.status.success(), "{output:?}");
+	let help = String::from_utf8(output.stdout).unwrap();
+	assert!(help.contains("caller workflow"), "{help}");
+	assert!(help.contains("init@VERSION"), "{help}");
+	let output = Command::new(env!("CARGO_BIN_EXE_crabx"))
+		.args(["init", "extra"])
+		.output()
+		.unwrap();
+	assert!(!output.status.success());
+}
