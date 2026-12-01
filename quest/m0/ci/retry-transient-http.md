@@ -2,9 +2,9 @@
 
 ## Goal
 
-A brief 5xx from GitHub's or crates.io's API no longer fails a crabx run or the nightly
-`e2e.yml`: every idempotent GET crabx sends on a run's path uses the bounded retry policy
-that release discovery and archive downloads already use:
+A brief 5xx from GitHub's or crates.io's API no longer fails a crabx run, the nightly
+`e2e.yml`, or the release checks that gate every release: every idempotent GET crabx sends
+on a run's path uses the bounded retry policy that release discovery and archive downloads already use:
 `binstalk_downloader::remote::Client`'s `do_send_request` in its `src/remote.rs` (0.15.0),
 reused rather than reimplemented. In summary, it makes up to 3 attempts. It retries connect errors and timeouts
 before response headers arrive. Before reading the status, it checks for a rate limit
@@ -74,9 +74,9 @@ Guidance:
   query, and that a 502 on every attempt still fails closed with the 502 named (mock time or use
   the zero-delay path so the test doesn't sleep). Then dispatch `e2e.yml` on the branch.
 
-Decided 2026-11-30 (agent, /quest-plan from the cross-repo CI plan in kixel-ai/dotfiles):
-✅ one m0 quest for the one live cause (rejected: an epic, since the other failure is already
-fixed; an m1 quest, since the daily release cut is gated on the nightly passing).
+Agent, 2026-12-01: this is m0 because the same `e2e.yml` jobs become crabx's
+[release checks](/quest/m0/ci/release-checks.md), so a transient 502 there would block a
+release (rejected: m1). It sits in the m0 `ci` epic with the release-model quests.
 
 ## Related
 
