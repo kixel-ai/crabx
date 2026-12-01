@@ -1,0 +1,71 @@
+# [S] Retry transient HTTP errors on every request crabx sends
+
+## Goal
+
+A brief 5xx from GitHub's or crates.io's API no longer fails a crabx run or the nightly
+`e2e.yml`: every idempotent GET crabx sends retries connect errors, timeouts, and 500, 502,
+503, 504, 408, and 429 with the same bounded policy release discovery and archive downloads already use, then fails
+closed with the last error. A run that still fails after the retries is a real outage, and
+the trust policy is unchanged: no response, after any retry, ever lets an unverified binary run.
+
+Non-goals: retrying 4xx other than 408 and 429, retrying past the existing deadlines (the
+120-second `trust::DEADLINE`, the 30-second per-request timeout), and the Sigstore trust-root
+fetch inside `sigstore_verify`'s `TrustedRoot::from_tuf`/`production`, which crabx doesn't send itself.
+
+## Plan
+
+Failing run: https://github.com/kixel-ai/crabx/actions/runs/46529599711 (scheduled, `main` at
+d73e176, 2026-11-30). Both Linux `e2e` legs failed within one second of each other (22:49:24Z
+and 22:49:25Z) on the glibc-only `token-max@0.0.1` refusal case in `tests/e2e.sh`:
+
+```
+crabx: query GitHub attestations: HTTP status server error (502 Bad Gateway) for url
+(https://api.github.com/repos/kixel-ai/token-max/attestations/sha256:...?per_page=1)
+```
+
+The same URLs returned 200 on 2026-11-30 with and without a token, so the 502 was GitHub's.
+The case expected crabx's "not signed by the crabx pipeline" refusal and got the 502 instead.
+Of the 6 scheduled `e2e.yml` runs on `main` from 2026-11-25 to 2026-11-30, this is the only
+failure still live. The other, https://github.com/kixel-ai/crabx/actions/runs/45684768636
+(`test (windows-2025)`, `cargo::tests::rejects_what_a_checkout_controls_or_configures`
+comparing a config path with the wrong separator), was fixed by 33126a3 ten minutes later.
+
+Caused by: no single PR. `trust::attestations` has sent one unretried request per page
+since it was written (8bec459, [kixel-ai/rust2#758](https://github.com/kixel-ai/rust2/pull/758)),
+while release discovery (`network::github_discovery_client`) and archive downloads
+(`install::download_builder`) go through `binstalk_downloader::remote::Client`, which retries
+connect errors, timeouts, and 500/502/503/504/408/429 up to 3 times (honoring `Retry-After`
+up to 120 s). The run hit the
+gap because only Linux runs the `token-max` case. Users hit the same gap.
+
+Requests without that retry, all to fix here:
+
+- `src/trust.rs`: the attestation query (`api.get(cursor.url)`) and the external `bundle_url`
+  fetch.
+- `src/index.rs`: the crates.io sparse-index GET (`network::client()?.get(url(name))`).
+- `src/registry.rs`: the manifest's index and crate download, which take
+  `client.get_inner()`, the bare `reqwest::Client` under the retrying one.
+
+Guidance:
+
+- Send these through `binstalk_downloader::remote::Client` (already a dependency) instead of
+  adding a second retry policy, keeping each request's existing client builder: the
+  same-origin redirect policy for the GitHub API, and no GitHub credential on the bundle
+  host. Check that its `get(...).send(true)` path keeps the 404 and 401 handling
+  `trust::attestations` relies on (404 on page 1 means no attestation; 401 with a token is
+  `network::REJECTED_TOKEN`). If it can't, a small shared retry helper in `src/network.rs`
+  mirroring its status list is the fallback. Record which one in the PR.
+- This is product behavior that users hit too, not a retry around a flaky test: `tests/e2e.sh`
+  and `e2e.yml` gain no reruns, sleeps, or looser assertions.
+- Verify with a unit test against a local server that returns 502 then 200 for the attestation
+  query, and that a 502 on every attempt still fails closed with the 502 named (mock time or use
+  the zero-delay path so the test doesn't sleep). Then dispatch `e2e.yml` on the branch.
+
+Decided 2026-11-30 (agent, /quest-plan from the cross-repo CI plan in kixel-ai/dotfiles):
+✅ one m0 quest for the one live cause (rejected: an epic, since the other failure is already
+fixed; an m1 quest, since the daily release cut is gated on the nightly passing).
+
+## Related
+
+- [Audit tests](/quest/m2/audit-tests.md) - the author-release path, including
+  `trust::verify`'s request loop, runs only in `e2e.yml`'s live runs.
