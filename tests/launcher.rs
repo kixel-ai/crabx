@@ -113,14 +113,58 @@ fn launchers_pass_every_argument_and_refuse_other_files() {
 	assert!(output.status.success(), "{}", stderr(&output));
 	assert!(!stderr(&output).contains(&format!("installed {}\n", installed.display())));
 
-	for name in ["crabx", "CrabX@1.0.0"] {
+	// Unpinned and with no options, crabx as a crate is crabx itself, whatever its case.
+	fs::remove_file(&installed).unwrap();
+	for name in ["crabx", "CrabX"] {
 		let output = run(temp, crabx, &["install", name]);
-		assert!(stderr(&output).contains("`crabx crabx@VERSION`"), "{}", stderr(&output));
+		assert!(output.status.success(), "{}", stderr(&output));
+		assert_eq!(fs::read(&installed).unwrap(), fs::read(crabx).unwrap());
+	}
+	fs::remove_file(&installed).unwrap();
+	let output = run(temp, crabx, &["install", "crabx", "fixture@1.2.3", "crabx"]);
+	assert!(output.status.success(), "{}", stderr(&output));
+	assert_eq!(fs::read(&installed).unwrap(), fs::read(crabx).unwrap());
+	assert_eq!(recorded(temp, "fixture"), ["--bin=fixture", "fixture@1.2.3"]);
+	assert!(!records(temp).join("crabx.json").exists());
+	// In its turn, so a later crate's failure leaves crabx installed.
+	fs::remove_file(&installed).unwrap();
+	let output = run(temp, crabx, &["install", "crabx", "fixture@9.9.9"]);
+	assert!(!output.status.success());
+	assert_eq!(fs::read(&installed).unwrap(), fs::read(crabx).unwrap());
+	for args in [
+		&["crabx@1.0.0"][..],
+		&["CrabX@1.0.0"],
+		&["--bin", "x", "crabx"],
+		&["--build", "crabx"],
+		&["fixture@1.2.3", "crabx@1.0.0"],
+		&["--build", "fixture@1.2.3", "crabx"],
+	] {
+		let output = run(temp, crabx, &[&["install"][..], args].concat());
+		assert!(!output.status.success());
+		assert!(
+			stderr(&output).contains("crate to install takes no version or options"),
+			"{}",
+			stderr(&output)
+		);
 	}
 	let output = run(temp, crabx, &["--bin", "x", "install", "fixture"]);
-	assert!(stderr(&output).contains("options after install"), "{}", stderr(&output));
-	let output = run(temp, crabx, &["install", "fixture", "argument"]);
-	assert!(stderr(&output).contains("one crate"), "{}", stderr(&output));
+	assert!(
+		stderr(&output).contains("can't come before install"),
+		"{}",
+		stderr(&output)
+	);
+	let output = run(temp, crabx, &["install", "fixture", "--build"]);
+	assert!(
+		stderr(&output).contains("options before the crates"),
+		"{}",
+		stderr(&output)
+	);
+	let output = run(temp, crabx, &["install", "--bin", "x", "fixture", "other"]);
+	assert!(
+		stderr(&output).contains("--bin names one crate's binary"),
+		"{}",
+		stderr(&output)
+	);
 
 	// A name with no record is an error, not some crate's run.
 	std::os::unix::fs::symlink("crabx", bin.join("other")).unwrap();
@@ -526,4 +570,194 @@ fn legacy_launchers_are_replaced_only_when_they_run_the_same_binary() {
 	let output = run(&temp, crabx, &["install", "fixture@1.2.3"]);
 	assert!(output.status.success(), "{}", stderr(&output));
 	assert_eq!(recorded(&temp, "fixture"), ["--bin=fixture", "fixture@1.2.3"]);
+}
+
+#[test]
+fn install_several_then_list_and_uninstall() {
+	let dir = tempfile::tempdir().unwrap();
+	let temp = &fs::canonicalize(dir.path()).unwrap();
+	let root = setup(temp);
+	release(&root, "second", "1.0.0", &["second"]);
+	let crabx = Path::new(env!("CARGO_BIN_EXE_crabx"));
+	let bin = temp.join("bin");
+	let list = || {
+		let output = run(temp, crabx, &["list"]);
+		assert!(output.status.success(), "{}", stderr(&output));
+		String::from_utf8(output.stdout).unwrap()
+	};
+
+	// A malformed crate anywhere installs nothing.
+	let output = run(temp, crabx, &["install", "fixture@1.2.3", "Bad!"]);
+	assert_eq!(output.status.code(), Some(1));
+	assert!(
+		stderr(&output).contains("invalid crates.io crate name"),
+		"{}",
+		stderr(&output)
+	);
+	assert!(!bin.join("fixture").exists());
+
+	// Each crate gets a launcher that records the options they share.
+	let output = run(
+		temp,
+		crabx,
+		&[
+			"install",
+			"--no-build",
+			"--minimum-release-age",
+			"0s",
+			"second@1.0.0",
+			"fixture@1.2.3",
+		],
+	);
+	assert!(output.status.success(), "{}", stderr(&output));
+	assert_eq!(
+		recorded(temp, "fixture"),
+		[
+			"--bin=fixture",
+			"--no-build",
+			"--minimum-release-age",
+			"0s",
+			"fixture@1.2.3"
+		]
+	);
+	assert_eq!(
+		recorded(temp, "second"),
+		[
+			"--bin=second",
+			"--no-build",
+			"--minimum-release-age",
+			"0s",
+			"second@1.0.0"
+		]
+	);
+	assert_eq!(run(temp, &bin.join("second"), &[]).status.code(), Some(37));
+	assert_eq!(
+		list(),
+		format!(
+			"fixture  {}  crabx --bin=fixture --no-build --minimum-release-age 0s fixture@1.2.3\n\
+			 second  {}  crabx --bin=second --no-build --minimum-release-age 0s second@1.0.0\n",
+			bin.join("fixture").display(),
+			bin.join("second").display()
+		)
+	);
+
+	// The first crate that fails stops the rest.
+	fs::remove_file(bin.join("second")).unwrap();
+	let output = run(temp, crabx, &["install", "fixture@9.9.9", "second@1.0.0"]);
+	assert_eq!(output.status.code(), Some(1));
+	assert!(!bin.join("second").exists());
+	assert!(list().contains("second@1.0.0  (missing;"), "{}", list());
+	// Launchers installed before a failure still get the PATH hint.
+	let output = run(temp, crabx, &["install", "second@1.0.0", "fixture@9.9.9"]);
+	assert_eq!(output.status.code(), Some(1));
+	assert!(
+		stderr(&output).contains(&format!("add {} to PATH", bin.display())),
+		"{}",
+		stderr(&output)
+	);
+	fs::remove_file(bin.join("second")).unwrap();
+
+	// An unknown name uninstalls nothing.
+	let output = run(temp, crabx, &["uninstall", "fixture", "unknown"]);
+	assert_eq!(output.status.code(), Some(1));
+	assert!(
+		stderr(&output).contains("no launcher is named \"unknown\""),
+		"{}",
+		stderr(&output)
+	);
+	assert!(bin.join("fixture").exists());
+
+	// A launcher's file goes, and a missing one's stale record.
+	let output = run(temp, crabx, &["uninstall", "Fixture", "second"]);
+	assert!(output.status.success(), "{}", stderr(&output));
+	assert!(!bin.join("fixture").exists());
+	assert!(bin.join("crabx").exists());
+	assert_eq!(list(), "");
+
+	// A file that replaced a launcher stays.
+	let output = run(temp, crabx, &["install", "second@1.0.0"]);
+	assert!(output.status.success(), "{}", stderr(&output));
+	fs::remove_file(bin.join("second")).unwrap();
+	fs::write(bin.join("second"), "another program").unwrap();
+	assert!(list().contains("(replaced by another file;"), "{}", list());
+	let output = run(temp, crabx, &["uninstall", "second"]);
+	assert!(output.status.success(), "{}", stderr(&output));
+	assert_eq!(fs::read(bin.join("second")).unwrap(), b"another program");
+	assert_eq!(list(), "");
+
+	// They are crabx's own commands, with help, unless named with a version.
+	for command in ["list", "uninstall"] {
+		let output = run(temp, crabx, &[command, "--help"]);
+		assert!(output.status.success(), "{}", stderr(&output));
+		assert!(
+			String::from_utf8_lossy(&output.stdout).contains(&format!("{command}@VERSION")),
+			"{output:?}"
+		);
+		let output = run(temp, crabx, &["--bin", "x", command]);
+		assert!(
+			stderr(&output).contains(&format!("can't come before {command}")),
+			"{}",
+			stderr(&output)
+		);
+	}
+	assert!(!run(temp, crabx, &["uninstall"]).status.success());
+	assert!(!run(temp, crabx, &["list", "extra"]).status.success());
+}
+
+#[test]
+fn install_notes_an_age_the_launcher_wont_keep() {
+	let dir = tempfile::tempdir().unwrap();
+	let temp = &fs::canonicalize(dir.path()).unwrap();
+	let root = setup(temp);
+	let now = std::time::SystemTime::now();
+	// Checked just now, so no background update starts.
+	let index = serde_json::json!({
+		"etag": null,
+		"checked": now,
+		"releases": [{ "version": "1.2.3", "published": now - Duration::from_secs(3600) }],
+	});
+	fs::write(root.join("index.json"), index.to_string()).unwrap();
+	let install = |age: Option<&str>, args: &[&str]| {
+		let mut command = Command::new(env!("CARGO_BIN_EXE_crabx"));
+		command
+			.arg("install")
+			.args(args)
+			.env("HOME", temp)
+			.env("XDG_CACHE_HOME", cache(temp))
+			.env("XDG_STATE_HOME", temp.join("state"))
+			.env("CRABX_INSTALL_DIR", temp.join("bin"))
+			.env("PATH", "")
+			.env("HTTPS_PROXY", "http://127.0.0.1:1")
+			.env_remove("CRABX_REFRESH")
+			.env_remove("CRABX_MINIMUM_RELEASE_AGE");
+		if let Some(age) = age {
+			command.env("CRABX_MINIMUM_RELEASE_AGE", age);
+		}
+		let output = command.output().unwrap();
+		assert!(output.status.success(), "{}", stderr(&output));
+		stderr(&output)
+	};
+	let note = "the launcher keeps no environment variables";
+	let output = install(Some("0s"), &["fixture"]);
+	assert!(
+		output.contains(&format!(
+			"CRABX_MINIMUM_RELEASE_AGE=0s chose fixture@1.2.3, which is younger than the default 1d; {note}"
+		)),
+		"{output}"
+	);
+	assert!(
+		output.contains("repeat this install with fixture@1.2.3 as the crate, or add --minimum-release-age 0s."),
+		"{output}"
+	);
+	// The flag is recorded, and a pin ignores the delay.
+	assert!(!install(None, &["--minimum-release-age", "0s", "fixture"]).contains(note));
+	assert!(!install(Some("0s"), &["fixture@1.2.3"]).contains(note));
+	// A release past the default delay runs either way.
+	let index = serde_json::json!({
+		"etag": null,
+		"checked": now,
+		"releases": [{ "version": "1.2.3", "published": now - Duration::from_secs(3 * 24 * 3600) }],
+	});
+	fs::write(root.join("index.json"), index.to_string()).unwrap();
+	assert!(!install(Some("1h"), &["fixture"]).contains(note));
 }

@@ -400,10 +400,7 @@ fn no_build_never_runs_a_compiled_fallback_and_rejects_malformed_settings() {
 	assert!(stderr.contains("unset CRABX_NO_BUILD"), "{stderr}");
 	let (code, stderr) = run(&["--no-build", "install"], None);
 	assert_eq!(code, Some(1));
-	assert!(
-		stderr.contains("crabx install takes its options after install"),
-		"{stderr}"
-	);
+	assert!(stderr.contains("crabx's options can't come before install"), "{stderr}");
 }
 
 #[test]

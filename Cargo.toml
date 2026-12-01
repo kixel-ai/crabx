@@ -1,6 +1,6 @@
 [package]
 name = "crabx"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 rust-version = "1.100"
 description = "Run a Rust CLI from its author's release, without compiling"
@@ -39,7 +39,7 @@ strum = "0.28.0"
 tar = { package = "binstall-tar", version = "0.4.42" }
 thiserror = "2.0.21"
 tracing = "0.1.44"
-url = "2.5.8"
+url = "2.5.9"
 zstd = { version = "0.14.4", default-features = false }
 anyhow = "1.0.104"
 clap = { version = "4.6", features = ["derive"] }
