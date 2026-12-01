@@ -188,6 +188,7 @@ h1 {
 	border-radius: 99px;
 }
 .copy:hover { border-color: var(--term-ink); }
+.also { margin: 1.5rem 0 0.5rem; color: var(--muted); font-size: 0.95rem; }
 .run.more { padding: 0.8rem 1.1rem; box-shadow: none; }
 .tabs + .run { border-top-left-radius: 0; }
 .run.more code { font-size: clamp(0.8rem, 2vw, 0.95rem); white-space: pre; overflow-wrap: normal; }
