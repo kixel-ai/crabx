@@ -540,7 +540,7 @@ fn unpinned_runs_apply_their_own_delay_to_the_cached_index() {
 		"{error}"
 	);
 	assert!(
-		error.contains("run fixture@1.3.0 to pin it, or pass --minimum-release-age 0s"),
+		error.contains("run fixture@1.3.0 to pin it, or pass --minimum-release-age 0"),
 		"{error}"
 	);
 	// No publish time is an error, not old enough.
@@ -548,7 +548,7 @@ fn unpinned_runs_apply_their_own_delay_to_the_cached_index() {
 	let output = run(&["fixture"], None);
 	assert_eq!(output.status.code(), Some(1));
 	assert!(String::from_utf8_lossy(&output.stderr).contains("no publish time for version 1.3.0"));
-	assert_eq!(run(&["fixture"], Some("0s")).status.code(), Some(38));
+	assert_eq!(run(&["fixture"], Some("0")).status.code(), Some(38));
 }
 
 /// An untrusted checkout holding the caller's directory, cache, and temporary directory, and a

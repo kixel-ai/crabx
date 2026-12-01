@@ -28,7 +28,7 @@ pub struct Args {
 	/// Run this binary when the crate ships several.
 	#[arg(long, value_name = "NAME")]
 	pub bin: Option<String>,
-	/// Skip an unpinned crate's releases younger than this, such as 7d, or 0s for none [env:
+	/// Skip an unpinned crate's releases younger than this, such as 7d, or 0 for none [env:
 	/// CRABX_MINIMUM_RELEASE_AGE] [default: 24h]
 	#[arg(long, value_name = "DURATION")]
 	pub minimum_release_age: Option<MinimumAge>,
