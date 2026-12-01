@@ -126,6 +126,7 @@ h1 {
 .lede strong, .lede code { color: var(--ink); }
 
 .install { margin-top: 2.5rem; }
+.install + .tabbed { margin-top: 1.75rem; }
 
 /* Radio tabs, so switching works without the script: the nth input shows the nth tab's panel. */
 .tabbed { max-width: 48rem; }
@@ -191,7 +192,6 @@ h1 {
 .run.more { padding: 0.8rem 1.1rem; box-shadow: none; }
 .tabs + .run { border-top-left-radius: 0; }
 .run.more code { font-size: clamp(0.8rem, 2vw, 0.95rem); white-space: pre; overflow-wrap: normal; }
-.note { margin: 0.9rem 0 0; color: var(--muted); font-size: 0.95rem; }
 
 h2 { margin: 6rem 0 2rem; font-size: clamp(1.8rem, 4vw, 2.6rem); font-weight: 700; letter-spacing: -0.03em; text-wrap: balance; }
 .fine { max-width: 48rem; margin: 1.25rem 0 0; color: var(--muted); font-size: 0.9rem; line-height: 1.5; }
