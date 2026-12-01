@@ -4,16 +4,20 @@
 
 A brief 5xx from GitHub's or crates.io's API no longer fails a crabx run or the nightly
 `e2e.yml`: every idempotent GET crabx sends on a run's path uses the bounded retry policy
-that release discovery and archive downloads already use. That policy is
-`binstalk_downloader::remote::Client`'s: up to 3 attempts, retrying connect errors and timeouts
-before response headers arrive, 500, 502, 503, 504, 408, and 429, and any status carrying a
-rate-limit `Retry-After` of at most 120 s (such as a GitHub 403 secondary rate limit). Once a
+that release discovery and archive downloads already use:
+`binstalk_downloader::remote::Client`'s `do_send_request` in its `src/remote.rs` (0.15.0),
+reused rather than reimplemented. In summary, it makes up to 3 attempts. It retries connect errors and timeouts
+before response headers arrive. Before reading the status, it checks for a rate limit
+(`Retry-After`, or `x-ratelimit-remaining: 0` with `x-ratelimit-reset`). A limit of at most
+120 s retries any non-2xx status, a GitHub 403 included, and only delays later requests after a
+2xx. A longer limit returns the response at once, even an otherwise retryable 503. With no rate
+limit, it retries 500, 502, 503, 504, 408, and 429. Once a
 response's headers arrive, a failure reading its body propagates without a retry. A request that
 still fails after its retries fails the run with the last error, as today. The trust policy is
 unchanged: a release with no published attestation still runs as an author release, and a
 failed attestation query never counts as "no attestation".
 
-Non-goals: retrying any other 4xx, retrying past the existing deadlines (the
+Non-goals: retrying anything that policy doesn't, retrying past the existing deadlines (the
 120-second `trust::DEADLINE`, the 30-second per-request timeout), and the Sigstore trust-root
 fetch inside `sigstore_verify`'s `TrustedRoot::from_tuf`/`production`, which crabx doesn't send
 itself, and `network::github_token_accepted`'s `rate_limit` probe, which is best-effort: any
