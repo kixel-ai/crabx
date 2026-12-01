@@ -3,14 +3,21 @@
 ## Goal
 
 A brief 5xx from GitHub's or crates.io's API no longer fails a crabx run or the nightly
-`e2e.yml`: every idempotent GET crabx sends retries connect errors, timeouts, and 500, 502,
-503, 504, 408, and 429 with the same bounded policy release discovery and archive downloads already use, then fails
-closed with the last error. A run that still fails after the retries is a real outage, and
-the trust policy is unchanged: no response, after any retry, ever lets an unverified binary run.
+`e2e.yml`: every idempotent GET crabx sends on a run's path uses the bounded retry policy
+that release discovery and archive downloads already use. That policy is
+`binstalk_downloader::remote::Client`'s: up to 3 attempts, retrying connect errors and timeouts
+before response headers arrive, 500, 502, 503, 504, 408, and 429, and any status carrying a
+rate-limit `Retry-After` of at most 120 s (such as a GitHub 403 secondary rate limit). Once a
+response's headers arrive, a failure reading its body propagates without a retry. A request that
+still fails after its retries fails the run with the last error, as today. The trust policy is
+unchanged: a release with no published attestation still runs as an author release, and a
+failed attestation query never counts as "no attestation".
 
-Non-goals: retrying 4xx other than 408 and 429, retrying past the existing deadlines (the
+Non-goals: retrying any other 4xx, retrying past the existing deadlines (the
 120-second `trust::DEADLINE`, the 30-second per-request timeout), and the Sigstore trust-root
-fetch inside `sigstore_verify`'s `TrustedRoot::from_tuf`/`production`, which crabx doesn't send itself.
+fetch inside `sigstore_verify`'s `TrustedRoot::from_tuf`/`production`, which crabx doesn't send
+itself, and `network::github_token_accepted`'s `rate_limit` probe, which is best-effort: any
+failure but a 401 already counts as accepted and leaves the error to the query it precedes.
 
 ## Plan
 
@@ -51,10 +58,12 @@ Guidance:
 - Send these through `binstalk_downloader::remote::Client` (already a dependency) instead of
   adding a second retry policy, keeping each request's existing client builder: the
   same-origin redirect policy for the GitHub API, and no GitHub credential on the bundle
-  host. Check that its `get(...).send(true)` path keeps the 404 and 401 handling
-  `trust::attestations` relies on (404 on page 1 means no attestation; 401 with a token is
-  `network::REJECTED_TOKEN`). If it can't, a small shared retry helper in `src/network.rs`
-  mirroring its status list is the fallback. Record which one in the PR.
+  host. The attestation query must use `send(false)`, since `send(true)` turns a final 401
+  or 404 into an error before `trust::attestations` can read the status (404 on page 1 means
+  no attestation; 401 with a token is `network::REJECTED_TOKEN`), then keep its existing
+  status checks and `error_for_status`. The sparse index's conditional
+  request must still hand a 304 to `Index::receive`. If the client can't serve a request, a small shared retry helper in
+  `src/network.rs` mirroring its policy is the fallback. Record which one in the PR.
 - This is product behavior that users hit too, not a retry around a flaky test: `tests/e2e.sh`
   and `e2e.yml` gain no reruns, sleeps, or looser assertions.
 - Verify with a unit test against a local server that returns 502 then 200 for the attestation
