@@ -75,10 +75,13 @@ Where each leg runs (agent, from kixel-ai/dotfiles' `quest/m0/runner-classes/REA
 
 Guidance:
 
-- Prerequisite: kixel-ai/dotfiles admits crabx's `release-checks.yml` to the `public` and
-  `public-windows` runner groups, which admit only selected workflows (dotfiles'
-  `nixos/scripts/ci-runner-token.sh`); neither admits crabx today. Until a leg's group admits
-  it, a switched `runs-on` would queue forever, so switch only admitted legs.
+- Prerequisite: kixel-ai/dotfiles admits crabx to the `public` and `public-windows` runner
+  groups, which admit only selected workflows (dotfiles' `nixos/scripts/ci-runner-token.sh`);
+  neither admits crabx today. GitHub checks the allowlist against the workflow file that
+  defines each job, so admit every job-defining workflow at `refs/heads/main`:
+  `release-checks.yml`, `crabx-build.yml` for the builds, and `advisories.yml`. Until a leg's
+  defining workflow is admitted, a switched `runs-on` would queue forever, so switch only
+  admitted legs.
 - Choose the runners in `release.py nightly`, the one plan release runs and batches both build
   through ([release checks](/quest/m0/ci/release-checks.md)), so the choice reaches release
   runs too. Keep it out of `pipeline.py`'s `TARGETS`, which consumers' builds use. It picks

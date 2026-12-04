@@ -92,10 +92,11 @@ Guidance:
   - Before each pin bump or change to the target lists (`TARGETS`, `NPM_TARGETS`), check that
     every published version is complete, as below. A later pin would otherwise backfill an
     incomplete version with build and target rules its checks never ran.
-  - `npm` must package `npm/crabx.js`, `README.md`, `LICENSE`, and `NPM_TARGETS` from the
-    source commit of the version it publishes (its `crabx-v<version>` tag). Today
-    `release.py`'s `pack` and `write` read them from this checkout, so change `publish` to
-    read them from the tag, and pin that in `test_release.py`. A backfill of an older version
+  - npm publishing must take `npm/crabx.js`, `README.md`, `LICENSE`, and `NPM_TARGETS` from
+    the source commit of the version it publishes (its `crabx-v<version>` tag). Today
+    `release.py` reads them from this checkout, so resolve them from the tag throughout:
+    `npm-plan`'s missing-package check, archive download and verification, packing, and the
+    final availability wait. Pin that in `test_release.py`. A backfill of an older version
     then ships the launcher and platform packages that version's checks ran, even after
     [drop x86_64 macOS](/quest/m0/ci/drop-intel-macos.md) changes the list.
 - Backfills: when no new version is planned, `binaries` still backfills archives for a
