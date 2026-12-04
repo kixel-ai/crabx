@@ -59,17 +59,23 @@ Guidance:
 - Call it only when `release.py crate` plans a new version (`publish == 'true'`), in place of
   today's `check` job (`crabx-dry-run.yml`), so each target builds once per release run. Plan
   its build through `release.py nightly`, the one entry point release runs and batches share
-  (see [release checks speed](/quest/m0/ci/release-checks-speed.md)). The dry run's `verify`
-  (no target skipped) moves into the checks: crabx builds on every target, so a skip record
-  fails them.
+  (see [release checks speed](/quest/m0/ci/release-checks-speed.md)). Two of the dry run's
+  checks move into the release checks with it:
+  - Discovery: `release.py nightly` hardcodes crabx's build item, so the checks' `plan` also
+    runs `pipeline.py dry-run`'s discovery and fails unless it finds crabx at this version
+    on every target. Otherwise a manifest the pipeline won't discover, such as a typo in
+    `package.repository`, reaches crates.io and leaves `binaries` nothing to build.
+  - `verify` (no target skipped): crabx builds on every target, so a skip record fails them.
 - Name the checks' builds apart from the pipeline's. `crabx-build.yml` names its job and
   artifact `crabx-<crate>@<version>@<target>` whenever it uploads, and the pipeline's
   `inventory` (`pipeline/pipeline.py`) refuses a run holding two artifacts of one name.
   `binaries` shares the release run, so uploading under the pipeline's names would fail it
   after crates.io already holds the version, and uploading nothing (the dry run's way) would
   leave the `e2e` legs and `pack` no archives. Give `crabx-build.yml` a name-prefix input
-  (default `crabx`, so consumers' builds keep their names), and have the checks upload under
-  another prefix that their `e2e` legs and `pack` download.
+  that applies only when it uploads (default `crabx`, so consumers' builds keep their names),
+  keeping `check-` for builds with `upload: false`, whose job names the dry run's `verify`
+  looks up. Have the checks upload under another prefix that their `e2e` legs and `pack`
+  download.
 - Every job in `release-checks.yml`, and `package` and `crate` in `release.yml`, check out the
   workflow's own commit (`github.sha`), with no ref chosen at run time. The cut never selects
   another commit, so the checked commit is the one crates.io publishes. Two jobs that finish a
@@ -78,18 +84,29 @@ Guidance:
     crates.io version at its published commit. The checks build with this commit's
     `pipeline/`, so they test what `binaries` runs only while the two match. Bump the pin
     (`release.yml`, `src/binaries.yml`, `pipeline/README.md`) together with each change to
-    `pipeline/` or `crabx-build.yml`: cut the `pipeline-v*` tag, then bump. `release.py crate`
-    refuses to plan a new version while they differ from the pinned commit's, naming the bump.
-  - `npm` packages `npm/crabx.js`, `README.md`, and `LICENSE` from the source commit of the
-    version it publishes (its `crabx-v<version>` tag), not from this checkout, so a backfill
-    of an older version ships the launcher that version's checks ran.
+    the pipeline: cut the `pipeline-v*` tag, then bump. `release.py crate` refuses to plan a
+    new version while the build-relevant files (`pipeline/*.py`, `pipeline/requirements.txt`,
+    `crabx-build.yml`, `crabx.yml`, `.github/actions/crabx-archives/`) differ from the pinned
+    commit's, naming the bump. It compares only those, since `pipeline/README.md` names the
+    pin and so never matches the pinned commit's.
+  - Before each pin bump or change to the target lists (`TARGETS`, `NPM_TARGETS`), check that
+    every published version is complete, as below. A later pin would otherwise backfill an
+    incomplete version with build and target rules its checks never ran.
+  - `npm` must package `npm/crabx.js`, `README.md`, `LICENSE`, and `NPM_TARGETS` from the
+    source commit of the version it publishes (its `crabx-v<version>` tag). Today
+    `release.py`'s `pack` and `write` read them from this checkout, so change `publish` to
+    read them from the tag, and pin that in `test_release.py`. A backfill of an older version
+    then ships the launcher and platform packages that version's checks ran, even after
+    [drop x86_64 macOS](/quest/m0/ci/drop-intel-macos.md) changes the list.
 - Backfills: when no new version is planned, `binaries` still backfills archives for a
   crates.io version that a failed run left incomplete, and `npm-plan` picks the newest stable
   crates.io version. Each such version was published to crates.io only after release checks
   passed on its own source commit, so a backfill finishes a checked release and needs no
   rerun. A failed check blocks only the new version: `binaries` runs on `!failure()` today,
-  which a failed check would trip, so have it check `crate`'s result (`success` or `skipped`)
-  instead. Before this lands, check that every published version is complete (0.3.1's
+  which a failed check would trip. Have it need `plan` directly and run only when `plan`
+  succeeded and `crate` succeeded or was skipped. `crate` is skipped, not failed, after a
+  failed `plan`, so checking `crate` alone would backfill after `plan` refused, such as on a
+  bare `vX.Y.Z` tag clash or the pin check above. Before this lands, check that every published version is complete (0.3.1's
   [release run](https://github.com/kixel-ai/crabx/actions/runs/46506649771) passed), so no
   backfill ever finishes a version that was cut before this gate.
 - Branch validation never publishes. `binaries` holds `contents: write` with no environment, so
@@ -97,7 +114,8 @@ Guidance:
   `release-checks.yml` also takes `workflow_dispatch`, the check-only run for a branch.
 - Verify on the real surface: dispatch `release-checks.yml` on the branch, and confirm it runs
   on that commit and uploads no artifact under the pipeline's names. Pin in `test_release.py`
-  that `crate` needs the checks and that `binaries` runs only on `main`.
+  that `crate` needs the checks, and that `binaries` needs a successful `plan` and runs only on
+  `main`.
 
 ## Related
 

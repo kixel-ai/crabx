@@ -2,10 +2,10 @@
 
 ## Goal
 
-`release-checks.yml` runs on our self-hosted runner classes wherever we have native hardware
-for a leg, restores builds from caches instead of rerunning them, and keeps its wall time well
-under the ~20-minute aim. The PR reports measured before-and-after wall times for a cold run
-and for a warm run.
+`release-checks.yml`, run from `main`, runs on our self-hosted runner classes wherever we have
+native hardware for a leg and the leg can run there safely, restores builds from caches instead
+of rerunning them, and keeps its wall time well under the ~20-minute aim. The quest reports
+measured before-and-after wall times for a cold run and for a warm run.
 
 Non-goals:
 
@@ -57,10 +57,15 @@ before the release builds. Folding that dry run into the release checks
 Where each leg runs (agent, from kixel-ai/dotfiles' `quest/m0/runner-classes/README.md` as of
 2026-11-30):
 
-- Linux x86_64 (`plan`, the x86_64 gnu and musl builds, the x86_64 Linux `e2e` leg, `pack`,
-  `install (ubuntu)`, `install-sh (ubuntu)`, `advisories`): `[self-hosted, public]`.
-- Windows x86_64 (the x86_64 build, `e2e`, `test`, `install`, `install-ps1 (windows-2025)`):
+- Linux x86_64 (`plan`, the x86_64 gnu and musl builds, `pack`, `install (ubuntu)`,
+  `install-sh (ubuntu)`, `advisories`): `[self-hosted, public]`.
+- Windows x86_64 (the x86_64 build, `test`, `install`, `install-ps1 (windows-2025)`):
   `public-windows`.
+- The live `e2e` legs stay on GitHub-hosted runners. On `public-windows`, the non-admin
+  `ci-public` account can't apply the firewall rule the Windows leg's offline check sets. On
+  Linux, a persistent home keeps crabx's cache between runs, and `tests/e2e.sh` expects an
+  empty one. Move them only once self-hosted jobs get disposable test state and an offline
+  check that needs no elevation on the shared account.
 - No self-hosted class has the native hardware for macOS arm64 (dotfiles keeps public macOS
   legs on GitHub's hosted runners), arm64 Linux, or arm64 Windows. Those legs stay on
   GitHub-hosted `macos-15`, `ubuntu-24.04-arm`, and `windows-11-arm`, which are native.
@@ -70,18 +75,27 @@ Where each leg runs (agent, from kixel-ai/dotfiles' `quest/m0/runner-classes/REA
 
 Guidance:
 
-- Builds and `test` go through `mbx` on self-hosted legs. Choose the runners in
-  `release.py nightly`, the one plan release runs and batches both build through
-  ([release checks](/quest/m0/ci/release-checks.md)), so the choice reaches release runs too.
-  Keep it out of `pipeline.py`'s `TARGETS`, which consumers' builds use. `advisories` uses the
-  Nix binary cache through `.github/actions/nix`.
-- Skip a job whose inputs and toolchain are unchanged with Quest's task-result cache, except
-  `advisories`: its live RustSec query must run on every release check, since a new advisory
-  changes its verdict on an unchanged lockfile.
+- Prerequisite: kixel-ai/dotfiles admits crabx's `release-checks.yml` to the `public` and
+  `public-windows` runner groups, which admit only selected workflows (dotfiles'
+  `nixos/scripts/ci-runner-token.sh`); neither admits crabx today. Until a leg's group admits
+  it, a switched `runs-on` would queue forever, so switch only admitted legs.
+- Choose the runners in `release.py nightly`, the one plan release runs and batches both build
+  through ([release checks](/quest/m0/ci/release-checks.md)), so the choice reaches release
+  runs too. Keep it out of `pipeline.py`'s `TARGETS`, which consumers' builds use. It picks
+  self-hosted runners only for runs on `refs/heads/main`, which the groups admit; a branch
+  dispatch stays on hosted runners.
+- Builds and `test` go through `mbx` on self-hosted legs. `advisories` uses the Nix binary cache
+  through `.github/actions/nix`.
+- Use Quest's task-result cache only for deterministic, verdict-only jobs (`test`), skipping
+  one whose inputs and toolchain are unchanged. Builds, `pack`, and other jobs that produce
+  archives this run needs still run, with warm compile caches. Jobs that query live services
+  (`e2e`, `install`, `install-sh`, `install-ps1`, `advisories`) run on every release check,
+  since crates.io, GitHub, Sigstore, RustSec, or the published release can change their
+  verdict on an unchanged commit.
 - Shard `test (windows)` with `cargo nextest run --partition` only if, once cached, it is still
   on the critical path.
-- Measure cold and warm runs on the branch with `gh workflow run release-checks.yml`, and record
-  both in the PR's `## Validation`.
+- Measure cold and warm runs from `main` with `gh workflow run release-checks.yml --ref main`
+  once the switch lands, and record both in a comment on the merged PR.
 
 ## Required
 

@@ -46,7 +46,7 @@ crabx today, as of `main` at d73e176: `e2e.yml` is the only scheduled check work
 (`cron: '17 9 * * *'`, plus the `workflow_dispatch` that `CONTRIBUTING.md` uses on branches).
 `release.yml` also runs daily (`cron: '41 7 * * *'`), but it publishes rather than checks, and
 it stays on its own schedule: [release checks](/quest/m0/ci/release-checks.md) gate it.
-Its concurrency is `e2e-${{ github.ref }}` with `cancel-in-progress: true`. crabx has no
+`e2e.yml`'s concurrency is `e2e-${{ github.ref }}` with `cancel-in-progress: true`. crabx has no
 interop, mutants, miri, fuzz, or bench suites.
 
 Guidance (agent, from the code; follow kixel-ai/quest's quest wherever it is more specific):
@@ -57,13 +57,17 @@ Guidance (agent, from the code; follow kixel-ai/quest's quest wherever it is mor
     `install.ps1`, `tests/`, `test_release.py`, `vendor/`, `rust-toolchain.toml`, `deny.toml`,
     `flake.*`, `.config/`, `README.md`, `LICENSE`, `justfile`, and `.github/`.
   - A `deployed` suite, in the `weekly` tier, holding what tests the live site rather than this
-    commit: the `site` job and `install-ps1`'s "Deployed installer" step. Its inputs are
-    `site/**`, `install.sh`, `install.ps1`, and `site.yml`, so a red run reruns once a change
-    to them lands.
+    commit: the `site` job and `install-ps1`'s "Deployed installer" step. Its inputs are the
+    `paths` that redeploy `site.yml` (`site/**`, `install.sh`, `install.ps1`,
+    `src/binaries.yml`, `assets/logo/logo-on-dark.svg`, `.github/workflows/site.yml`), so a
+    red run reruns once a change to them lands.
   - An `advisories` suite, in the `weekly` tier, so a new RustSec advisory against an
     unchanged lockfile still surfaces: the batch tier reruns `release-checks.yml` only when
     its inputs change. Move the `advisories` job into its own reusable `advisories.yml`, which
-    `release-checks.yml` and `e2e.yml` both call, rather than copying it.
+    `release-checks.yml` and `e2e.yml` both call, rather than copying it. Give
+    `release-checks.yml` an input that skips its `advisories` call, set when `e2e.yml` calls
+    it, so a RustSec failure raises one alert, under the `advisories` suite, and its weekly
+    pass clears it. Release runs leave the input unset and keep the check.
   - Any later scheduled suite joins `e2e.yml` as another called workflow, never as a separately
     scheduled one.
 - Every suite job `needs` the batch job and runs only when the batch job selected its suite.

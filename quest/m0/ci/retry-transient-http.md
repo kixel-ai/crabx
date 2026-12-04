@@ -67,12 +67,15 @@ Guidance:
   host. The attestation query must use `send(false)`, since `send(true)` turns a final 401
   or 404 into an error before `trust::attestations` can read the status (404 on page 1 means
   no attestation; 401 with a token is `network::REJECTED_TOKEN`), then keep its existing
-  status checks and `error_for_status`. The sparse index's conditional
-  request must still hand a 304 to `Index::receive` at once. binstalk-downloader's policy
-  retries any non-2xx response carrying a short rate limit, a 304 included, so a 304 with
-  `Retry-After` must bypass that branch rather than be retried into a later 502. If the client
-  can't serve a request that way, a small shared retry helper in
-  `src/network.rs` mirroring its policy is the fallback. Record which one in the PR.
+  status checks and `error_for_status`.
+- Definitive statuses return at once, before any retry: a first-page 404 or a 401 for the
+  attestation query, and a 304 for the sparse index's conditional request, which goes straight
+  to `Index::receive`. binstalk-downloader's policy retries any non-2xx response carrying a
+  short rate limit, so without this a 404 sent with `x-ratelimit-remaining: 0` and a reset
+  120 s away waits out `trust::DEADLINE` before crabx learns no attestation exists, and a 304
+  with `Retry-After` can be retried into a later 502. If the client can't serve these requests
+  that way, a small shared retry helper in `src/network.rs` mirroring its policy is the
+  fallback. Record which one in the PR.
 - This is product behavior that users hit too, not a retry around a flaky test: `tests/e2e.sh`
   and `e2e.yml` gain no reruns, sleeps, or looser assertions.
 - Verify with a unit test against a local server that returns 502 then 200 for the attestation
