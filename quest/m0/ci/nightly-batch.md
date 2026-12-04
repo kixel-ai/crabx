@@ -42,8 +42,10 @@ nightly-green commit:
   scoped suites, would carry verdicts across commits).
 - ✅ Weekly suites are signal only, and interop is never a release gate.
 
-crabx today, as of `main` at d73e176: `e2e.yml` is the only scheduled workflow
+crabx today, as of `main` at d73e176: `e2e.yml` is the only scheduled check workflow
 (`cron: '17 9 * * *'`, plus the `workflow_dispatch` that `CONTRIBUTING.md` uses on branches).
+`release.yml` also runs daily (`cron: '41 7 * * *'`), but it publishes rather than checks, and
+it stays on its own schedule: [release checks](/quest/m0/ci/release-checks.md) gate it.
 Its concurrency is `e2e-${{ github.ref }}` with `cancel-in-progress: true`. crabx has no
 interop, mutants, miri, fuzz, or bench suites.
 
@@ -53,16 +55,24 @@ Guidance (agent, from the code; follow kixel-ai/quest's quest wherever it is mor
   - `release-checks.yml`, in the `batch` tier. Its inputs are everything a release ships or
     checks: `src/`, `Cargo.*`, `build.rs`, `pipeline/`, `release.py`, `npm/`, `install.sh`,
     `install.ps1`, `tests/`, `test_release.py`, `vendor/`, `rust-toolchain.toml`, `deny.toml`,
-    `flake.*`, and `.github/`.
+    `flake.*`, `.config/`, `README.md`, `LICENSE`, `justfile`, and `.github/`.
   - A `deployed` suite, in the `weekly` tier, holding what tests the live site rather than this
     commit: the `site` job and `install-ps1`'s "Deployed installer" step. Its inputs are
     `site/**`, `install.sh`, `install.ps1`, and `site.yml`, so a red run reruns once a change
     to them lands.
+  - An `advisories` suite, in the `weekly` tier, so a new RustSec advisory against an
+    unchanged lockfile still surfaces: the batch tier reruns `release-checks.yml` only when
+    its inputs change. Move the `advisories` job into its own reusable `advisories.yml`, which
+    `release-checks.yml` and `e2e.yml` both call, rather than copying it.
   - Any later scheduled suite joins `e2e.yml` as another called workflow, never as a separately
     scheduled one.
 - Every suite job `needs` the batch job and runs only when the batch job selected its suite.
   A manual dispatch skips the batch job and still runs everything: dispatches on branches stay
-  unbatched, and the shared step never counts them as tested.
+  unbatched, and the shared step never counts them as tested. A job whose `needs` was skipped
+  is skipped too unless its `if:` calls a status function, so spell the condition out, with
+  the selection output named as kixel-ai/quest's step names it:
+  `${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.batch.result ==
+  'success' && contains(fromJSON(needs.batch.outputs.suites), 'release-checks'))) }}`.
 - Only the batch job gets `actions: write`. On `main`, switch concurrency to the shared rule:
   one group per workflow, `cancel-in-progress: false`.
 - Fix the cron comments. `e2e.yml` says it runs "after release.yml's nightly run", which no

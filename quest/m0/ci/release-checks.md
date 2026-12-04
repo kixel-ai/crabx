@@ -50,27 +50,54 @@ target through `crabx-build.yml`), the `e2e` legs, `pack`, `install`, `test` (ma
 Windows), `install-sh` (both steps), `install-ps1` without its "Deployed installer" step, and
 `advisories`, whose live RustSec query checks the lockfile that ships. The `site` job and
 the "Deployed installer" step test what Pages serves, not this commit, so they move to the
-batch's `deployed` suite.
+batch's `deployed` suite. `install-sh` and `install-ps1` run this commit's installers, which
+download the previous published release's binary, so they check the installers, not the
+candidate binary; the `e2e` legs and `install` cover the candidate.
 
 Guidance:
 
-- Every job in `release-checks.yml` and every publishing job in `release.yml` checks out the
-  workflow's own commit (`github.sha`), with no ref chosen at run time. The cut never selects
-  another commit, so the checked commit is the published one.
 - Call it only when `release.py crate` plans a new version (`publish == 'true'`), in place of
-  today's `check` job (`crabx-dry-run.yml`), so each target builds once per release run.
-  Either fold the dry run's pipeline planning into `release-checks.yml`'s build, or have its
-  build go through `crabx-dry-run.yml`. Record which one in the PR.
+  today's `check` job (`crabx-dry-run.yml`), so each target builds once per release run. Plan
+  its build through `release.py nightly`, the one entry point release runs and batches share
+  (see [release checks speed](/quest/m0/ci/release-checks-speed.md)). The dry run's `verify`
+  (no target skipped) moves into the checks: crabx builds on every target, so a skip record
+  fails them.
+- Name the checks' builds apart from the pipeline's. `crabx-build.yml` names its job and
+  artifact `crabx-<crate>@<version>@<target>` whenever it uploads, and the pipeline's
+  `inventory` (`pipeline/pipeline.py`) refuses a run holding two artifacts of one name.
+  `binaries` shares the release run, so uploading under the pipeline's names would fail it
+  after crates.io already holds the version, and uploading nothing (the dry run's way) would
+  leave the `e2e` legs and `pack` no archives. Give `crabx-build.yml` a name-prefix input
+  (default `crabx`, so consumers' builds keep their names), and have the checks upload under
+  another prefix that their `e2e` legs and `pack` download.
+- Every job in `release-checks.yml`, and `package` and `crate` in `release.yml`, check out the
+  workflow's own commit (`github.sha`), with no ref chosen at run time. The cut never selects
+  another commit, so the checked commit is the one crates.io publishes. Two jobs that finish a
+  published version fall outside that rule:
+  - `binaries` runs the pipeline at its pinned `pipeline-v*` commit, which builds each
+    crates.io version at its published commit. The checks build with this commit's
+    `pipeline/`, so they test what `binaries` runs only while the two match. Bump the pin
+    (`release.yml`, `src/binaries.yml`, `pipeline/README.md`) together with each change to
+    `pipeline/` or `crabx-build.yml`: cut the `pipeline-v*` tag, then bump. `release.py crate`
+    refuses to plan a new version while they differ from the pinned commit's, naming the bump.
+  - `npm` packages `npm/crabx.js`, `README.md`, and `LICENSE` from the source commit of the
+    version it publishes (its `crabx-v<version>` tag), not from this checkout, so a backfill
+    of an older version ships the launcher that version's checks ran.
 - Backfills: when no new version is planned, `binaries` still backfills archives for a
   crates.io version that a failed run left incomplete, and `npm-plan` picks the newest stable
   crates.io version. Each such version was published to crates.io only after release checks
   passed on its own source commit, so a backfill finishes a checked release and needs no
-  rerun. Before this lands, check that every published version is complete (0.3.1's
+  rerun. A failed check blocks only the new version: `binaries` runs on `!failure()` today,
+  which a failed check would trip, so have it check `crate`'s result (`success` or `skipped`)
+  instead. Before this lands, check that every published version is complete (0.3.1's
   [release run](https://github.com/kixel-ai/crabx/actions/runs/46506649771) passed), so no
   backfill ever finishes a version that was cut before this gate.
-- Verify on the real surface: dispatch `release.yml` on a branch with publishing disabled by
-  the environment rule (only `main` may deploy) and confirm `release-checks.yml` runs on that
-  commit. Then check that a release-checks failure skips `crate`, `binaries`, and `npm`.
+- Branch validation never publishes. `binaries` holds `contents: write` with no environment, so
+  guard it to `refs/heads/main`, as `crate` and `npm` are through their environments.
+  `release-checks.yml` also takes `workflow_dispatch`, the check-only run for a branch.
+- Verify on the real surface: dispatch `release-checks.yml` on the branch, and confirm it runs
+  on that commit and uploads no artifact under the pipeline's names. Pin in `test_release.py`
+  that `crate` needs the checks and that `binaries` runs only on `main`.
 
 ## Related
 

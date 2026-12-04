@@ -14,8 +14,10 @@ before response headers arrive. Before reading the status, it checks for a rate 
 limit, it retries 500, 502, 503, 504, 408, and 429. Once a
 response's headers arrive, a failure reading its body propagates without a retry. A request that
 still fails after its retries fails the run with the last error, as today. The trust policy is
-unchanged: a release with no published attestation still runs as an author release, and a
-failed attestation query never counts as "no attestation".
+unchanged: `ratchet::admit` still decides whether a release with no published attestation
+runs as an author release (refused under `--require-attestation`, or once crabx verified an
+attestation for an earlier release of the crate), and a failed attestation query never counts
+as "no attestation".
 
 Non-goals: retrying anything that policy doesn't, retrying past the existing deadlines (the
 120-second `trust::DEADLINE`, the 30-second per-request timeout), and the Sigstore trust-root
@@ -66,7 +68,10 @@ Guidance:
   or 404 into an error before `trust::attestations` can read the status (404 on page 1 means
   no attestation; 401 with a token is `network::REJECTED_TOKEN`), then keep its existing
   status checks and `error_for_status`. The sparse index's conditional
-  request must still hand a 304 to `Index::receive`. If the client can't serve a request, a small shared retry helper in
+  request must still hand a 304 to `Index::receive` at once. binstalk-downloader's policy
+  retries any non-2xx response carrying a short rate limit, a 304 included, so a 304 with
+  `Retry-After` must bypass that branch rather than be retried into a later 502. If the client
+  can't serve a request that way, a small shared retry helper in
   `src/network.rs` mirroring its policy is the fallback. Record which one in the PR.
 - This is product behavior that users hit too, not a retry around a flaky test: `tests/e2e.sh`
   and `e2e.yml` gain no reruns, sleeps, or looser assertions.

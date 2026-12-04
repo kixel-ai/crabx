@@ -70,10 +70,14 @@ Where each leg runs (agent, from kixel-ai/dotfiles' `quest/m0/runner-classes/REA
 
 Guidance:
 
-- Builds and `test` go through `mbx` on self-hosted legs. Choose the runners in `release.py`'s
-  nightly plan, which only crabx's own checks read, not in `pipeline.py`'s `TARGETS`, which
-  consumers' builds use. `advisories` uses the Nix binary cache through `.github/actions/nix`.
-  Skip a job whose inputs and toolchain are unchanged with Quest's task-result cache.
+- Builds and `test` go through `mbx` on self-hosted legs. Choose the runners in
+  `release.py nightly`, the one plan release runs and batches both build through
+  ([release checks](/quest/m0/ci/release-checks.md)), so the choice reaches release runs too.
+  Keep it out of `pipeline.py`'s `TARGETS`, which consumers' builds use. `advisories` uses the
+  Nix binary cache through `.github/actions/nix`.
+- Skip a job whose inputs and toolchain are unchanged with Quest's task-result cache, except
+  `advisories`: its live RustSec query must run on every release check, since a new advisory
+  changes its verdict on an unchanged lockfile.
 - Shard `test (windows)` with `cargo nextest run --partition` only if, once cached, it is still
   on the critical path.
 - Measure cold and warm runs on the branch with `gh workflow run release-checks.yml`, and record
