@@ -19,7 +19,3 @@ Once the invariants are cataloged and verified, link or summarize the invariant-
 ## Audit
 
 - invariants
-
-## Required
-
-- [m0](/quest/m0/README.md) - the audit runs after it
