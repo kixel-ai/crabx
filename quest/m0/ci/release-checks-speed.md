@@ -87,6 +87,13 @@ Guidance:
   runs too. Keep it out of `pipeline.py`'s `TARGETS`, which consumers' builds use. It picks
   self-hosted runners only for runs on `refs/heads/main`, which the groups admit; a branch
   dispatch stays on hosted runners.
+- Admitting `crabx-build.yml` at `main` lets any workflow, including a branch's or a fork pull
+  request's, call `kixel-ai/crabx/.github/workflows/crabx-build.yml@main` directly with its own
+  runner and commit, since the groups check only the called workflow's ref. So the build
+  workflow checks its caller's repository (`kixel-ai/crabx`), event, and exact ref
+  (`refs/heads/main`) from `github` context, and takes its runner and checkout commit only from
+  that verified context, never from caller inputs: a verified `main` run gets the self-hosted
+  runner and `github.sha`, and any other caller gets the hosted runner.
 - Builds and `test` go through `mbx` on self-hosted legs. `advisories` uses the Nix binary cache
   through `.github/actions/nix`.
 - Use Quest's task-result cache only for deterministic, verdict-only jobs (`test`), skipping
