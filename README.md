@@ -144,7 +144,7 @@ Options go before the crate, or for `crabx install`, after `install` and before 
 | `--allow-quickinstall` | Allow cargo-quickinstall's third-party builds after the author's releases. |
 | `--require-attestation` | Refuse any release without a verified attestation, even on a crate's first run. |
 | `--no-build`, `CRABX_NO_BUILD` | Fail instead of compiling a release with no usable prebuilt binary; unlike `--require-attestation`, unattested releases still run. The variable takes `1` or `true`, and `0`, `false`, or empty to allow compiling. |
-| `--minimum-release-age DURATION`, `CRABX_MINIMUM_RELEASE_AGE` | Skip an unpinned crate's releases younger than this (default `24h`, `0s` for none). |
+| `--minimum-release-age DURATION`, `CRABX_MINIMUM_RELEASE_AGE` | Skip an unpinned crate's releases younger than this (default `24h`, `0` for none). |
 | `GH_TOKEN`, `GITHUB_TOKEN` | Raise GitHub's API rate limit for release discovery and attestations; crabx sends them only to `api.github.com`, but the program it runs inherits them. |
 | `CRABX_INSTALL_DIR` | Where `crabx install`, `install.sh`, and `install.ps1` put crabx and launchers (default `~/.local/bin`). |
 | `CRABX_VERSION` | The crabx version `install.sh` and `install.ps1` install (default: the newest stable one). |
@@ -252,11 +252,11 @@ An unpinned invocation runs the newest stable, non-yanked release published at l
 hours ago, by the `pubtime` crates.io's sparse index records, never a prerelease. A
 hijacked release is usually yanked within hours, so the delay keeps most of them from ever
 running. `--minimum-release-age DURATION` or `CRABX_MINIMUM_RELEASE_AGE` changes the
-delay, as a whole number of `s`, `m`, `h`, `d`, or `w`, such as `7d`; `0s` turns it off.
+delay, as a whole number of `s`, `m`, `h`, `d`, or `w`, such as `7d`; `0` turns it off.
 A pinned `crate@version` ignores it. A launcher keeps `--minimum-release-age` but not the
 variable, so `crabx install` notes when the variable let an unpinned crate resolve a release
 younger than the default. When no release is old enough, crabx names the newest
-and when it qualifies; pin it or pass `--minimum-release-age 0s` to run it sooner. A
+and when it qualifies; pin it or pass `--minimum-release-age 0` to run it sooner. A
 release whose index entry has no `pubtime` is an error, not old enough.
 
 ### Cache

@@ -37,8 +37,12 @@ const UNITS: [(&str, u64); 5] = [("w", 7 * 86400), ("d", 86400), ("h", 3600), ("
 impl FromStr for MinimumAge {
 	type Err = anyhow::Error;
 
-	/// mise's forms for `minimum_release_age`: a whole number and one unit, such as `24h` or `7d`.
+	/// mise's forms for `minimum_release_age`: a whole number and one unit, such as `24h` or `7d`,
+	/// or a bare `0`, which needs no unit to be unambiguous.
 	fn from_str(value: &str) -> Result<Self> {
+		if value == "0" {
+			return Ok(Self(Duration::ZERO));
+		}
 		let (count, unit) = value.split_at(value.find(|c: char| !c.is_ascii_digit()).unwrap_or(value.len()));
 		UNITS
 			.iter()
@@ -46,7 +50,7 @@ impl FromStr for MinimumAge {
 			.and_then(|(_, seconds)| count.parse::<u64>().ok()?.checked_mul(*seconds))
 			.map(|seconds| Self(Duration::from_secs(seconds)))
 			.with_context(|| {
-				format!("invalid duration {value:?}; use a whole number of s, m, h, d or w, such as 24h or 7d")
+				format!("invalid duration {value:?}; use 0 or a whole number of s, m, h, d or w, such as 24h or 7d")
 			})
 	}
 }
@@ -247,7 +251,7 @@ impl Index {
 			.map_or_else(|| "never".to_owned(), timestamp);
 		anyhow!(
 			"no release of {name} is {age} old yet: {name}@{version} was published at {}, and is eligible at {eligible}; \
-			 run {name}@{version} to pin it, or pass --minimum-release-age 0s",
+			 run {name}@{version} to pin it, or pass --minimum-release-age 0",
 			timestamp(published)
 		)
 	}
@@ -307,6 +311,7 @@ mod tests {
 			("7d", 604800, "1w"),
 			("90m", 5400, "90m"),
 			("0s", 0, "0s"),
+			("0", 0, "0s"),
 			("2w", 1209600, "2w"),
 			("61s", 61, "61s"),
 		] {
@@ -319,6 +324,7 @@ mod tests {
 		for invalid in [
 			"",
 			"24",
+			"00",
 			"h",
 			"1.5h",
 			"-1h",
@@ -484,7 +490,7 @@ mod tests {
 			message,
 			format!(
 				"no release of tool is 1d old yet: tool@2.0.0 was published at {}, and is eligible at {}; \
-				 run tool@2.0.0 to pin it, or pass --minimum-release-age 0s",
+				 run tool@2.0.0 to pin it, or pass --minimum-release-age 0",
 				timestamp(at(10)),
 				timestamp(at(34)),
 			)
