@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- GitHub Pages sends no custom headers, so the policy lives here: the page loads nothing from another origin. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; connect-src 'self' https://api.github.com">
-<title>crabx: stop compiling Rust</title>
+<title>crabx: stop compiling Rust CLIs</title>
 <meta name="description" content="crabx runs a crates.io CLI from prebuilt releases. Works with any repo that supports cargo-binstall.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
@@ -15,13 +15,13 @@
 <link rel="preload" href="fonts/SpaceGrotesk.woff2" as="font" type="font/woff2" crossorigin>
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://crabx.kixel.me/">
-<meta property="og:title" content="crabx: stop compiling Rust">
+<meta property="og:title" content="crabx: stop compiling Rust CLIs">
 <meta property="og:description" content="crabx runs a crates.io CLI from prebuilt releases. Works with any repo that supports cargo-binstall.">
 <!-- og.png is a 1200x630 screenshot of this page's top; retake it after changing that part. -->
 <meta property="og:image" content="https://crabx.kixel.me/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="crabx: stop compiling Rust.">
+<meta property="og:image:alt" content="crabx: stop compiling Rust CLIs.">
 <meta name="twitter:card" content="summary_large_image">
 </head>
 <body>
@@ -40,11 +40,11 @@
 
 <main>
 <section class="hero">
-  <p class="eyebrow">For Rust CLIs</p>
-  <h1>Stop compiling Rust</h1>
+  <p class="eyebrow">npx for Rust</p>
+  <h1>Stop compiling Rust CLIs</h1>
   <p class="lede"><code>crabx &lt;crate&gt;</code> runs a crates.io CLI from prebuilt releases.
-  Works with any repo that supports <a href="https://github.com/cargo-bins/cargo-binstall">cargo-binstall</a>.</p>
-
+  Works with any repo that supports <a href="https://github.com/cargo-bins/cargo-binstall">cargo-binstall</a>.
+  <strong>Stop writing slow JavaScript CLIs just for <code>npx</code>.</strong></p>
   <!-- Radio tabs, so switching works without site.js. Each group's inputs come before its tabs
        and panels, in the same order, as style.css pairs them by position. -->
   <div class="install tabbed">
@@ -66,9 +66,6 @@
       <button class="copy" type="button" hidden>Copy</button>
     </div>
   </div>
-  <p class="note">crabx itself is prebuilt for x86_64 and arm64 on Linux (glibc 2.28 or later), macOS, and Windows.</p>
-
-  <p class="also">Stop writing slow JavaScript CLIs just for <code>npx</code>. Use <code>crabx</code> instead.</p>
   <div class="tabbed">
     <input type="radio" name="run" id="run-crabx" checked>
     <input type="radio" name="run" id="run-npx">
@@ -77,10 +74,8 @@
       <label for="run-npx">npx</label>
     </div>
     <div class="run more">
-      <pre class="cmd"><code><span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">crabx</span> ripgrep TODO</span>
-<span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">crabx</span> hyperfine 'sleep 0.1'</span></code></pre>
-      <pre class="cmd"><code><span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">npx</span> @kixel/crabx@latest ripgrep TODO</span>
-<span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">npx</span> @kixel/crabx@latest hyperfine 'sleep 0.1'</span></code></pre>
+      <pre class="cmd"><code><span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">crabx</span> ripgrep <span class="tk-flag">--help</span></span>  <span class="d"># downloads and runs `rg`, no install</span></code></pre>
+      <pre class="cmd"><code><span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">npx</span> @kixel/crabx@latest ripgrep <span class="tk-flag">--help</span></span>  <span class="d"># downloads and runs `rg`, no install</span></code></pre>
     </div>
   </div>
 
@@ -123,29 +118,6 @@
   </ol>
 </section>
 
-<section class="security" aria-labelledby="security">
-  <h2 id="security">Security</h2>
-  <p class="lede">crabx runs the binary a crate's own repository released, or compiles it from
-  crates.io. Either way, you trust the same author you'd trust with <code>cargo install</code>,
-  and nobody else.</p>
-  <p class="lede">I could build every crate myself, but then you'd be trusting me too. A service
-  that compiles strangers' code and serves binaries to everyone is a juicy target, and its
-  binaries aren't the ones the author shipped. So maintainers opt in by publishing their own.</p>
-  <ul class="points">
-    <li>When a release has GitHub attestations, crabx verifies them and requires the signer to be
-    the crate's own repository. <strong>A bad attestation is an error, never a warning.</strong></li>
-    <li>Once crabx has seen an attested release of a crate, it refuses an unattested one, since
-    that's what a swapped archive looks like.</li>
-    <li>An unpinned run waits 24 hours before picking up a new release. Hijacked releases usually
-    get yanked faster than that.</li>
-    <li>Third-party builds from cargo-quickinstall are off unless you pass
-    <code>--allow-quickinstall</code>.</li>
-  </ul>
-  <p class="fine">crabx never hosts builds; a crate's repository opts in by publishing them.
-  No prebuilt release for your platform? crabx compiles it with <code>cargo install</code>
-  instead. Lame, but better than not working.</p>
-</section>
-
 <section class="authors" aria-labelledby="authors">
   <h2 id="authors">For maintainers</h2>
   <p class="lede">If <code>cargo binstall</code> finds your binaries, crabx does too. Publish them with
@@ -172,6 +144,21 @@
   field names. Build jobs get read-only tokens; only the publishing job, which never runs your
   crate's code, attests archives and writes releases. See
   <a href="https://github.com/kixel-ai/crabx/blob/main/pipeline/README.md">the pipeline</a>.</p>
+</section>
+
+<section class="security" aria-labelledby="security">
+  <h2 id="security">Security</h2>
+  <p class="lede">crabx runs the binary a crate's own repository released, or compiles it from
+  crates.io. Either way, you trust the same author you'd trust with <code>cargo install</code>,
+  and nobody else. crabx never hosts builds.</p>
+  <ul class="points">
+    <li>GitHub attestations must be signed by the crate's own repository. <strong>A bad
+    attestation is an error, never a warning.</strong></li>
+    <li>Once crabx has seen an attested release of a crate, it refuses an unattested one.</li>
+    <li>An unpinned run waits 24 hours before picking up a new release.</li>
+    <li>Third-party builds from cargo-quickinstall are off unless you pass
+    <code>--allow-quickinstall</code>.</li>
+  </ul>
 </section>
 </main>
 

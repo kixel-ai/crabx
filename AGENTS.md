@@ -10,6 +10,6 @@ crabx runs a Rust CLI from its author's release without compiling it, and ships 
 
 # Development
 
-PRs target `main`. Run `just ci` before pushing; outside the dev shell, run `nix develop --command just ...`.
+PRs target `main`. Run `just ci` before pushing.
 
 Quests: before any work, run `quest context` and follow it, or read https://github.com/kixel-ai/quest/blob/main/docs/context.md where `quest` is not installed, unless this session already holds its rules.
