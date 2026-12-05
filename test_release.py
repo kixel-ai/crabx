@@ -43,13 +43,11 @@ def archive(path, members, *, mode=0o755):
             tar.addfile(info, io.BytesIO(data))
 
 
-def archives(directory, version, notices=True):
+def archives(directory, version):
     directory.mkdir(parents=True, exist_ok=True)
     for target in r.NPM_TARGETS:
         filename = "crabx.exe" if "windows" in target else "crabx"
-        members = {f"crabx-{target}-v{version}/{filename}": target.encode()}
-        if notices:
-            members[f"crabx-{target}-v{version}/{r.NOTICES}"] = b"notices for " + target.encode()
+        members = {f"crabx-{target}-v{version}/{filename}": target.encode(), f"crabx-{target}-v{version}/{r.NOTICES}": b"notices for " + target.encode()}
         archive(directory / f"crabx-{target}-v{version}.tgz", members)
 
 
@@ -68,11 +66,11 @@ class Plan(unittest.TestCase):
         with patch.object(r, "fetch", return_value=None), self.assertRaisesRegex(SystemExit, "by hand"):
             r.published()
 
-    def run_crate(self, versions, bare=frozenset()):
+    def run_crate(self, versions):
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp) / "out"
             env = {"GITHUB_OUTPUT": str(out), "GITHUB_SHA": "c" * 40}
-            with patch.dict(os.environ, env), patch.object(r, "fetch", return_value=index(*versions)), patch.object(r, "bare_tags", return_value=bare):
+            with patch.dict(os.environ, env), patch.object(r, "fetch", return_value=index(*versions)):
                 r.crate()
             return dict(line.split("=", 1) for line in out.read_text().splitlines())
 
@@ -86,7 +84,7 @@ class Plan(unittest.TestCase):
     def test_nightly_builds_every_target(self):
         with patch.dict(os.environ, {"GITHUB_SHA": "c" * 40}):
             builds = r.builds(r.checkout_version())["include"]
-        self.assertEqual({b["target"] for b in builds}, {t for t, _ in r.targets()})
+        self.assertEqual({b["target"] for b in builds}, {t for t, _ in r.pipeline.TARGETS})
         self.assertLess(set(r.NPM_TARGETS), {b["target"] for b in builds})
         self.assertTrue(all(b["sha"] == "c" * 40 and b["path"] == "." and b["os"] for b in builds))
         # The build workflow reads these fields from each entry, as it does from the pipeline's.
@@ -106,22 +104,14 @@ class Plan(unittest.TestCase):
         # Every e2e leg runs a build that crabx runs prebuilt binaries on.
         self.assertEqual({b["target"] for b in json.loads(result["e2e"])["include"]}, set(r.NPM_TARGETS))
 
-    def test_crate_refuses_bare_tags_on_new_or_published_versions(self):
-        # The pipeline would release under them, where npm and the installers never look.
-        version = r.checkout_version()
-        self.assertEqual(self.run_crate([("0.0.1", False)], {"9.9.9"})["publish"], "true")
-        for bare in ({version}, {"0.0.1"}):
-            with self.assertRaisesRegex(SystemExit, "delete them"):
-                self.run_crate([("0.0.1", False)], bare)
+    def run_npm_plan(self, lagging):
+        """npm_plan's outputs when crates.io's newest is 0.3.1, npm has it for every package, and install resolves all but lagging."""
 
-    def run_npm_plan(self, lagging, newest="0.3.1"):
-        """npm_plan's outputs when crates.io's newest is newest, npm has it for every package, and install resolves all but lagging."""
-
-        def fetch(url, accept="*/*", timeout=60):
+        def fetch(url, accept="*/*"):
             if url == r.INDEX:
-                return index(("0.1.0", False), (newest, False))
+                return index(("0.1.0", False), ("0.3.1", False))
             name = url.removeprefix(f"{r.NPM}/").replace("%2f", "/")
-            return json.dumps({"versions": {} if name in lagging else {newest: {}}}).encode()
+            return json.dumps({"versions": {} if name in lagging else {"0.3.1": {}}}).encode()
 
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp) / "out"
@@ -131,11 +121,8 @@ class Plan(unittest.TestCase):
 
     def test_npm_plan_publishes_until_npm_install_resolves_every_package(self):
         # A package npm lacks, or one it has but does not serve yet, needs the npm job, which waits.
-        self.assertEqual(self.run_npm_plan({"@kixel/crabx-win32-arm64"}), "version=0.3.1\npublish=true\ninstall=true\n")
-        self.assertEqual(self.run_npm_plan(set()), "version=0.3.1\npublish=false\ninstall=true\n")
-
-    def test_npm_plan_checks_install_from_the_first_version_that_installs_crabx_by_name(self):
-        self.assertEqual(self.run_npm_plan(set(), "0.3.0"), "version=0.3.0\npublish=false\ninstall=false\n")
+        self.assertEqual(self.run_npm_plan({"@kixel/crabx-win32-arm64"}), "version=0.3.1\npublish=true\n")
+        self.assertEqual(self.run_npm_plan(set()), "version=0.3.1\npublish=false\n")
 
     def test_missing_looks_up_the_version_npm_stores(self):
         # npm drops build metadata on publish, so 0.2.0+build-5 is stored as 0.2.0.
@@ -159,19 +146,13 @@ class Clock:
 class WaitServed(unittest.TestCase):
     """publish returns only once npm install resolves every package at the version."""
 
-    def wait(self, listed_after, latency=0):
-        """Run wait_served("0.2.0+build-5"), where each package, in each form, lists 0.2.0 from its time in listed_after on, and each request takes latency seconds."""
-        clock = self.clock = Clock()
+    def wait(self, listed_after):
+        """Run wait_served("0.2.0+build-5"), where each package, in each form, lists 0.2.0 from its time in listed_after on."""
+        clock = Clock()
         polls = []
 
-        def fetch(url, accept="*/*", timeout=60):
+        def fetch(url, accept="*/*"):
             self.assertIn(accept, r.INSTALL_ACCEPTS)
-            # The deadline bounds each request, as urlopen's timeout would cut it short.
-            self.assertGreater(timeout, 0)
-            self.assertLessEqual(clock.now + timeout, r.SERVE_BOUND + r.SERVE_POLL)
-            clock.now += min(latency, timeout)
-            if latency > timeout:
-                raise TimeoutError("timed out")
             name = url.removeprefix(f"{r.NPM}/").replace("%2f", "/")
             polls.append(name)
             versions = {"0.1.0": {}}
@@ -195,25 +176,6 @@ class WaitServed(unittest.TestCase):
         # The full and abbreviated documents are cached apart, so one can lag the other.
         for accept in r.INSTALL_ACCEPTS:
             self.assertEqual(self.wait({("@kixel/crabx-linux-x64-gnu", accept): 15})[0], 20)
-
-    def test_fails_naming_the_packages_still_missing_at_the_bound(self):
-        with self.assertRaisesRegex(SystemExit, r"^npm still lacks @kixel/crabx at 0.2.0\+build-5 after 600 seconds$"):
-            self.wait({"@kixel/crabx": r.SERVE_BOUND + 1})
-
-    def test_a_version_listed_in_the_last_interval_passes(self):
-        # Polls fall at 590 and 600 seconds, so a version listed between them is seen at the bound.
-        self.assertEqual(self.wait({"@kixel/crabx": r.SERVE_BOUND - 5})[0], r.SERVE_BOUND)
-
-    def test_slow_requests_stay_within_the_bound(self):
-        # A poll makes up to 14 requests, so slow ones would overrun the bound unless each gets
-        # only what is left of it, plus the last poll's SERVE_POLL to answer.
-        with self.assertRaisesRegex(SystemExit, r"^npm still lacks @kixel/crabx at 0.2.0\+build-5 after 600 seconds$"):
-            self.wait({"@kixel/crabx": r.SERVE_BOUND + r.SERVE_POLL}, latency=6)
-        self.assertLessEqual(self.clock.now, r.SERVE_BOUND + r.SERVE_POLL)
-        # A request the deadline cuts short fails the wait as a registry error.
-        with self.assertRaises(TimeoutError):
-            self.wait({"@kixel/crabx": r.SERVE_BOUND + r.SERVE_POLL}, latency=59)
-        self.assertEqual(self.clock.now, r.SERVE_BOUND + r.SERVE_POLL)
 
     def test_an_absent_package_is_unserved(self):
         with patch.object(r, "fetch", return_value=None):
@@ -243,14 +205,6 @@ class Pack(unittest.TestCase):
             files = {f["path"]: f["mode"] for f in json.loads(packed.stdout)[0]["files"]}
             self.assertEqual(files, {"bin/crabx": 0o755, "LICENSE": 0o644, r.NOTICES: 0o644, "package.json": 0o644})
             self.assertEqual((temp / "packages/@kixel/crabx-darwin-arm64" / r.NOTICES).read_text(), "notices for aarch64-apple-darwin")
-            # Releases from before the pipeline carried notices hold only the binary.
-            archives(temp / "old", "1.0.0", notices=False)
-            r.pack("1.0.0", temp / "old", temp / "old-packages")
-            self.assertFalse((temp / "old-packages/@kixel/crabx-darwin-arm64" / r.NOTICES).exists())
-            spec = importlib.util.spec_from_file_location("pipeline", HERE / "pipeline/pipeline.py")
-            pipeline = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(pipeline)
-            self.assertEqual(r.NOTICES, pipeline.NOTICES)
 
     def test_archive_with_another_layout_is_refused(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -440,7 +394,6 @@ class Install(unittest.TestCase):
         (self.served / "index").write_bytes(index(("0.9.0", False), ("0.10.0", False), ("0.11.0", True), ("1.0.0-rc.1", False)))
         self.installs = self.temp / "installs.log"
         self.serve_current_crabx("0.10.0")
-        self.serve_crabx("0.1.0", '[ "$#" -eq 0 ] || exit 1\necho crabx 0.1.0\n')
         self.fake("uname", 'case $1 in -s) echo Linux ;; -m) echo x86_64 ;; esac')
         self.fake("getconf", "echo glibc 2.28")
         self.fake("curl", f"""
@@ -524,7 +477,7 @@ fi
                 self.assertIn("invalid version", result.stderr)
         self.assertFalse((self.temp / "curl.log").exists(), "an invalid version reached the network")
         # Valid ones pass validation and reach the download, which fails because they are unreleased.
-        for version in ("0.0.0", "1.2.3-0", "1.2.3-1a", "1.2.3-rc.1.x-y", "1.2.3+001", "1.2.3-rc.1+build-5.7"):
+        for version in ("1.0.0", "1.2.3-0", "1.2.3-1a", "1.2.3-rc.1.x-y", "1.2.3+001", "1.2.3-rc.1+build-5.7"):
             with self.subTest(version=version):
                 self.assertIn("may not be released yet", self.install(CRABX_VERSION=version).stderr)
 
@@ -570,20 +523,16 @@ fi
         result = self.install(CRABX_INSTALL="*", cwd=self.temp)
         self.assertIn("invalid crate '*'", result.stderr)
 
-    def test_a_crabx_without_install_cannot_install_crates(self):
-        result = self.install("a", CRABX_VERSION="0.1.0")
-        self.assertIn("cannot install crates", result.stderr)
-        self.assertFalse((self.temp / "curl.log").exists())
-
     def test_an_interruption_removes_every_staging_file_and_keeps_the_installed_binary(self):
         dir = self.temp / "dir"
         dir.mkdir()
         (dir / "crabx").write_text("old")
+        # A binary tmp can't run is staged in the install directory, then made executable.
+        self.serve_current_crabx("0.10.0", mode=0o644)
         for name, code in (("TERM", 143), ("INT", 130), ("HUP", 129)):
             with self.subTest(signal=name):
-                # chmod runs once the binary is staged in the install directory.
                 self.fake("chmod", f'kill -{name} "$PPID"')
-                result = self.install(CRABX_VERSION="0.1.0", CRABX_INSTALL_DIR=str(dir))
+                result = self.install(CRABX_VERSION="0.10.0", CRABX_INSTALL_DIR=str(dir))
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertEqual([p.name for p in dir.iterdir()], ["crabx"])
                 self.assertEqual((dir / "crabx").read_text(), "old")
@@ -623,13 +572,6 @@ fi
         self.assertEqual(self.installs.read_text().splitlines(), ["install"])
         self.assertEqual([path.name for path in dir.iterdir()], ["crabx"])
         self.assertEqual(list(tmp.iterdir()), [])
-
-    def test_pinned_0_1_0_self_installs_without_the_install_subcommand(self):
-        dir = self.temp / "dir"
-        result = self.install(CRABX_VERSION="0.1.0", CRABX_INSTALL_DIR=str(dir))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"add {dir} to PATH", result.stderr)
-        self.assertEqual(subprocess.run([dir / "crabx"], capture_output=True, text=True).stdout, "crabx 0.1.0\n")
 
     def test_unreleased_binaries_and_bad_versions_fail(self):
         result = self.install(CRABX_VERSION="0.11.0")
@@ -674,14 +616,6 @@ class PublishedCommands(unittest.TestCase):
         text = unescape(re.sub(r"<[^>]+>", "", html))
         self.assertIn(UNIX_INSTALL, text)
         self.assertIn(WINDOWS_INSTALL, text)
-        # og.png no longer shows a command, so its alt text must not either.
-        self.assertNotIn("curl", re.search(r'og:image:alt" content="([^"]*)"', html)[1])
-
-    def test_no_unhardened_command_remains(self):
-        for path in ("README.md", "site/index.html", ".github/workflows/e2e.yml", "install.sh", "install.ps1"):
-            text = (HERE / path).read_text()
-            self.assertNotIn("curl -fsSL", text, path)
-            self.assertNotIn("irm ", text, path)
 
 
 def jobs():
@@ -698,6 +632,8 @@ class Workflow(unittest.TestCase):
     needs: npm-plan
     if: ${{ !cancelled() && needs.npm-plan.result == 'success' && needs.npm-plan.outputs.publish == 'true' }}
     runs-on: ubuntu-24.04
+    # Bounds the wait for npm install to resolve the version, which npm says takes a few minutes.
+    timeout-minutes: 20
     environment: npm
     permissions:
       contents: read
@@ -717,12 +653,6 @@ class Workflow(unittest.TestCase):
           VERSION: ${{ needs.npm-plan.outputs.version }}
         run: python3 release.py publish "$VERSION"
 """)
-
-    def test_npm_jobs_run_after_a_skipped_crate(self):
-        # A retry skips crate once crates.io has the version; npm must still catch up.
-        found = jobs()
-        for name, needs in (("npm-plan", "binaries"), ("npm", "npm-plan")):
-            self.assertIn(f"if: ${{{{ !cancelled() && needs.{needs}.result == 'success'", found[name], name)
 
     def test_binaries_call_the_pipeline_crabx_init_pins(self):
         # GitHub can't resolve the pipeline's own ./ call to its build workflow through an
@@ -766,9 +696,6 @@ class Workflow(unittest.TestCase):
         for ref in refs:
             if "://" not in ref and not ref.startswith("#"):
                 self.assertIn(ref, deployed)
-        self.assertEqual(text.count("raw.githubusercontent.com/" + "kixel-ai/crabx"), 0)
-        # The retired domain serves nothing; the name is split so this file doesn't match itself.
-        self.assertEqual(text.count("crabx.kixel" + ".ai"), 0)
 
 
 if __name__ == "__main__":

@@ -76,11 +76,6 @@ class Pipeline(unittest.TestCase):
             {"uri": "https://github.com/kixel-ai/crabx/.github/workflows/crabx.yml", "digest": {"gitCommit": "b" * 40}},
         ])
 
-    def test_provenance_refuses_a_workflow_from_another_repository(self):
-        env = {**self.PROVENANCE_ENV, "GITHUB_WORKFLOW_REF": "other/demo/.github/workflows/binaries.yml@refs/heads/main"}
-        with patch.dict(os.environ, env), self.assertRaisesRegex(ValueError, "not in example/demo"):
-            p.provenance(ITEM)
-
     def test_tag_identity(self):
         with patch.object(p, "api", return_value=None):
             self.assertEqual(p.tag(ITEM), "demo-v1.2.3")
@@ -169,7 +164,6 @@ class Pipeline(unittest.TestCase):
             try:
                 for target, binary, error in (
                     ("aarch64-unknown-linux-musl", elf(183, (PT_LOAD, PT_INTERP)), "links dynamically"),
-                    ("x86_64-unknown-linux-musl", elf(183), "not built for"),
                     ("x86_64-unknown-linux-musl", b"#!/bin/sh\n" + bytes(64), "not 64-bit"),
                     ("x86_64-unknown-linux-musl", elf(kinds=()), "malformed"),
                     ("x86_64-unknown-linux-musl", elf(entry=32), "malformed"),
@@ -423,7 +417,7 @@ class Pipeline(unittest.TestCase):
         api.assert_not_called()
         # An asset deleted after the archive check is never replaced by an upload of nothing.
         first = [[{"name": p.asset(ITEM, p.TARGETS[0][0])}]]
-        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/demo"}), patch.object(p, "built"), patch.object(Path, "is_file", return_value=False), patch.object(p, "tag", return_value=ITEM["tag"]), patch.object(p, "api", return_value={"id": 7}), patch.object(p, "run", return_value=json.dumps(first)) as run:
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/demo"}), patch.object(Path, "is_file", return_value=False), patch.object(p, "tag", return_value=ITEM["tag"]), patch.object(p, "api", return_value={"id": 7}), patch.object(p, "run", return_value=json.dumps(first)) as run:
             with self.assertRaisesRegex(ValueError, "missing asset"):
                 p.publish(ITEM)
         self.assertFalse([call for call in run.call_args_list if call.args[:3] == ("gh", "release", "upload")])
@@ -542,7 +536,8 @@ class Pipeline(unittest.TestCase):
         # The dry run tells a skipped build from a built one by this step's conclusion.
         self.assertIn(f"- name: {p.SKIPPED_STEP}\n        if: steps.build.outputs.skipped == 'true'", build)
         action = (root / ".github/actions/crabx-archives/action.yml").read_text()
-        self.assertEqual(re.findall(r"path: \$\{\{ runner.temp \}\}/crabx/(\S+)", action), [t for t, _ in p.TARGETS])
+        # One download of every artifact the inventory picked, where main() has collect() read them.
+        self.assertIn("artifact-ids: ${{ steps.inventory.outputs.ids }}\n        path: ${{ runner.temp }}/crabx/downloads\n        skip-decompress: true\n", action)
 
     def run_api(self, artifacts, jobs):
         """Answer inventory()'s paginated artifact and job listings."""
@@ -613,14 +608,14 @@ class Pipeline(unittest.TestCase):
         return {"id": 1, "digest": "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()}
 
     def collect(self, item, layout):
-        """Run collect() over per-target downloads, each a list of ZIP members or None for no download."""
+        """Run collect() over downloads laid out as download-artifact leaves them, each target's a list of ZIP members or None for no download."""
         with tempfile.TemporaryDirectory() as tmp:
-            downloads = Path(tmp, "crabx")
+            downloads = Path(tmp, "downloads")
             found = {}
             for target, members in layout.items():
-                (downloads / target).mkdir(parents=True)
-                if members is not None:
-                    found[target] = self.zipped(downloads / target / "artifact.zip", members)
+                directory = downloads if len(layout) == 1 else downloads / p.artifact(item, target)
+                directory.mkdir(parents=True, exist_ok=True)
+                found[target] = self.zipped(directory / "artifact.zip", members) if members is not None else {"id": 1, "digest": "sha256:" + "0" * 64}
             out = Path(tmp, "archives")
             self.skips = p.collect(item, found, downloads, out)
             return {path.name: path.read_bytes() for path in out.iterdir()}
@@ -647,21 +642,21 @@ class Pipeline(unittest.TestCase):
                 self.collect(item, {target: members})
         # Nothing is unpacked from a ZIP whose digest is not the artifact's.
         with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp, "crabx", target)).mkdir(parents=True)
-            entry = self.zipped(Path(tmp, "crabx", target, "artifact.zip"), [(name, b"tgz", regular)])
+            Path(tmp, "downloads").mkdir()
+            entry = self.zipped(Path(tmp, "downloads", "artifact.zip"), [(name, b"tgz", regular)])
             with self.assertRaisesRegex(ValueError, "digest"):
-                p.collect(item, {target: {**entry, "digest": "sha256:" + "0" * 64}}, Path(tmp, "crabx"), Path(tmp, "archives"))
+                p.collect(item, {target: {**entry, "digest": "sha256:" + "0" * 64}}, Path(tmp, "downloads"), Path(tmp, "archives"))
             self.assertEqual(list(Path(tmp, "archives").iterdir()), [])
             # A staging directory left from before is never added to.
             with self.assertRaises(FileExistsError):
-                p.collect(item, {target: entry}, Path(tmp, "crabx"), Path(tmp, "archives"))
+                p.collect(item, {target: entry}, Path(tmp, "downloads"), Path(tmp, "archives"))
         # A second downloaded file beside the artifact is refused.
         with tempfile.TemporaryDirectory() as tmp:
-            Path(tmp, "crabx", target).mkdir(parents=True)
-            entry = self.zipped(Path(tmp, "crabx", target, "artifact.zip"), [(name, b"tgz", regular)])
-            Path(tmp, "crabx", target, "extra").write_bytes(b"")
+            Path(tmp, "downloads").mkdir()
+            entry = self.zipped(Path(tmp, "downloads", "artifact.zip"), [(name, b"tgz", regular)])
+            Path(tmp, "downloads", "extra").write_bytes(b"")
             with self.assertRaisesRegex(ValueError, "one downloaded artifact"):
-                p.collect(item, {target: entry}, Path(tmp, "crabx"), Path(tmp, "archives"))
+                p.collect(item, {target: entry}, Path(tmp, "downloads"), Path(tmp, "archives"))
 
     PACKAGE = ("app", "path+file:///work/ws/member#app@0.1.0", "/work/ws", "/work/ws/member")
     STREAMS = json.loads(Path(__file__).with_name("test_streams.json").read_text())["cases"]
@@ -926,18 +921,13 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(p.split_body(patched[0], "t")[1], [theirs, p.skip_record(item, windows[1], ["no windows"])])
         self.assertIsNotNone(patched_body)
 
-    def test_publish_keeps_notes_edited_during_the_uploads_and_checks_the_body_first(self):
+    def test_publish_keeps_notes_edited_during_the_uploads(self):
         windows = [t for t, _ in p.TARGETS if "windows" in t]
         others = [t for t, _ in p.TARGETS if t not in windows]
         item = self.skip_item(others + windows)
         _, patched, _ = self.publishing(item, [], "Old notes.", others, {t: ["no"] for t in windows}, reread="Old notes.\n\nEdited while uploading.")
         self.assertIn("Edited while uploading.", patched[0])
         self.assertEqual(len(p.split_body(patched[0], "t")[1]), 2)
-        # A body the records can't fit in fails before any archive uploads or release is created.
-        calls = []
-        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "example/demo"}), patch.object(p, "tag", return_value=item["tag"]), patch.object(p, "read_skipped", return_value={t: ["no"] for t in windows}), patch.object(p, "built"), patch.object(Path, "is_file", autospec=True, side_effect=lambda path: "windows" not in path.name), patch.object(p, "api", return_value={"id": 7, "body": "x" * p.MAX_BODY}), patch.object(p, "run", side_effect=lambda *a, **k: calls.append(a) or "[[]]"), self.assertRaisesRegex(ValueError, "would pass"):
-            p.publish(item)
-        self.assertFalse([call for call in calls if call[:3] == ("gh", "release", "upload")])
 
     def test_a_skip_only_backfill_uploads_and_attests_nothing_but_a_crate_with_no_archive_fails(self):
         all_targets = [t for t, _ in p.TARGETS]

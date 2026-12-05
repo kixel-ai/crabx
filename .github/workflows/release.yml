@@ -90,7 +90,6 @@ jobs:
     outputs:
       version: ${{ steps.plan.outputs.version }}
       publish: ${{ steps.plan.outputs.publish }}
-      install: ${{ steps.plan.outputs.install }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,10 +100,10 @@ jobs:
   # npm's crabx, installed as users install it, then a crate's launcher, run from a new shell
   # on every OS, after the npm job below, which returns only once npm install resolves the
   # version. It runs whenever npm has the version, so a rerun that published nothing still
-  # checks it, and only from 0.3.1, the first version with `crabx install crabx`.
+  # checks it.
   npm-check:
     needs: [npm-plan, npm]
-    if: ${{ !cancelled() && needs.npm-plan.result == 'success' && needs.npm-plan.outputs.install == 'true' && (needs.npm.result == 'success' || needs.npm.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.npm-plan.result == 'success' && (needs.npm.result == 'success' || needs.npm.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -128,6 +127,8 @@ jobs:
     needs: npm-plan
     if: ${{ !cancelled() && needs.npm-plan.result == 'success' && needs.npm-plan.outputs.publish == 'true' }}
     runs-on: ubuntu-24.04
+    # Bounds the wait for npm install to resolve the version, which npm says takes a few minutes.
+    timeout-minutes: 20
     environment: npm
     permissions:
       contents: read

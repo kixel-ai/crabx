@@ -2,7 +2,6 @@
 
 import importlib.util
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -25,8 +24,11 @@ SOURCE_REF = "refs/heads/main"
 INDEX = "https://index.crates.io/cr/ab/crabx"
 NPM = "https://registry.npmjs.org"
 HERE = Path(__file__).resolve().parent
-# The licenses of everything in a release archive's binaries, beside them, as the pipeline names it.
-NOTICES = "THIRD-PARTY-NOTICES.txt"
+# The reusable pipeline, for its release targets and the name of its archives' notices file.
+_spec = importlib.util.spec_from_file_location("pipeline", HERE / "pipeline/pipeline.py")
+pipeline = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(pipeline)
+NOTICES = pipeline.NOTICES
 # npm's names for each release target, as the launcher maps them.
 NPM_TARGETS = {
     "x86_64-unknown-linux-gnu": ("linux", "x64"),
@@ -39,11 +41,11 @@ NPM_TARGETS = {
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?")
 
 
-def fetch(url, accept="*/*", timeout=60):
+def fetch(url, accept="*/*"):
     """The response body, or None when the server has no such resource."""
     request = urllib.request.Request(url, headers={"User-Agent": f"crabx-release (github.com/{REPO})", "Accept": accept})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urllib.request.urlopen(request, timeout=60) as response:
             return response.read()
     except urllib.error.HTTPError as error:
         if error.code == 404:
@@ -83,22 +85,6 @@ def output(**values):
             print(f"{key}={value if isinstance(value, str) else json.dumps(value, separators=(',', ':'))}", file=file)
 
 
-def targets():
-    """The pipeline's release targets and the GitHub runner that builds each."""
-    spec = importlib.util.spec_from_file_location("pipeline", HERE / "pipeline/pipeline.py")
-    pipeline = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(pipeline)
-    if not set(NPM_TARGETS) <= {target for target, _ in pipeline.TARGETS}:
-        raise ValueError("an npm package's target is missing from the pipeline")
-    return pipeline.TARGETS
-
-
-def bare_tags():
-    """Every version the repository tags bare, as vX.Y.Z, rather than per crate."""
-    out = subprocess.run(["git", "ls-remote", "--tags", f"https://github.com/{REPO}", "refs/tags/v*"], capture_output=True, text=True, check=True).stdout
-    return {line.split()[1].removeprefix("refs/tags/v").removesuffix("^{}") for line in out.splitlines()}
-
-
 def checkout_version():
     """The crabx version this checkout's Cargo.toml declares."""
     return tomllib.loads((HERE / "Cargo.toml").read_text())["package"]["version"]
@@ -107,25 +93,12 @@ def checkout_version():
 def builds(version):
     """The pipeline's build of this commit's crabx on every target, as crabx-build.yml's matrix."""
     item = {"name": "crabx", "version": version, "sha": os.environ["GITHUB_SHA"], "path": "."}
-    return {"include": [{**item, "target": target, "os": runner} for target, runner in targets()]}
+    return {"include": [{**item, "target": target, "os": runner} for target, runner in pipeline.TARGETS]}
 
 
 def crate():
     """Decide whether this commit's crabx version is new to crates.io."""
-    version = checkout_version()
-    versions = published()
-    # The pipeline releases a version under a bare vX.Y.Z tag naming its published commit
-    # instead of crabx-vX.Y.Z, where npm and the installers would never find it. The
-    # binaries job also backfills published versions, so check those too.
-    clash = bare_tags() & (set(versions) | {version})
-    if clash:
-        raise SystemExit(f"bare tags {', '.join(f'v{v}' for v in sorted(clash))} name crabx versions, so the pipeline could release crabx under them; delete them")
-    # Fail before publishing if the pipeline would not build one of the npm packages' targets.
-    targets()
-    if version in versions:
-        output(publish="false")
-        return
-    output(publish="true")
+    output(publish="false" if checkout_version() in published() else "true")
 
 
 def nightly():
@@ -162,51 +135,32 @@ def missing(version):
 # resolves a new dependency, and the abbreviated one, as it reads a lockfile and older npm resolves.
 # The CDN caches each separately.
 INSTALL_ACCEPTS = ("application/json", "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*")
-# How long npm may take to serve a published version. It said "a few minutes" while crabx
-# 0.2.0's packument took 76 seconds to list it.
-SERVE_BOUND = 600
 SERVE_POLL = 10
 
 
-def unserved(version, deadline=math.inf):
-    """The packages whose versions, in either form npm install fetches, lack version.
-
-    Each request gets only the time left before deadline, a time.monotonic() value, and a
-    package left unchecked at the deadline counts as unserved.
-    """
+def unserved(version):
+    """The packages whose versions, in either form npm install fetches, lack version."""
     stored = version.split("+", 1)[0]
 
     def served(name, accept):
-        timeout = min(60, deadline - time.monotonic())
-        if timeout <= 0:
-            return False
-        body = fetch(f"{NPM}/{name.replace('/', '%2f')}", accept, timeout)
+        body = fetch(f"{NPM}/{name.replace('/', '%2f')}", accept)
         return body is not None and stored in json.loads(body).get("versions", {})
 
     return [name for name in package_names() if not all(served(name, accept) for accept in INSTALL_ACCEPTS)]
 
 
 def wait_served(version):
-    """Return once npm install resolves every package at version, or fail after SERVE_BOUND seconds.
-
-    The last poll starts at the bound, so a version npm lists by then passes; its requests get
-    one more SERVE_POLL to answer.
-    """
-    deadline = time.monotonic() + SERVE_BOUND
-    while names := unserved(version, deadline + SERVE_POLL):
-        left = deadline - time.monotonic()
-        if left <= 0:
-            raise SystemExit(f"npm still lacks {', '.join(names)} at {version} after {SERVE_BOUND} seconds")
-        time.sleep(min(SERVE_POLL, left))
+    """Return once npm install resolves every package at version; the npm job's timeout-minutes bounds the wait."""
+    while unserved(version):
+        time.sleep(SERVE_POLL)
 
 
 def npm_plan():
-    """Pick the newest stable crates.io version, whether npm install cannot yet resolve any of its packages, and whether it has `crabx install` to check."""
+    """Pick the newest stable crates.io version, and whether npm install cannot yet resolve any of its packages."""
     version = newest_stable(published())
-    has_install = tuple(int(part) for part in VERSION.fullmatch(version).group(1, 2, 3)) >= (0, 3, 1)
     # Unserved rather than missing, so a rerun during npm's propagation still runs the npm
     # job, which publishes nothing then and waits, before npm-check installs.
-    output(version=version, publish="true" if unserved(version) else "false", install="true" if has_install else "false")
+    output(version=version, publish="true" if unserved(version) else "false")
 
 
 def verify(archive, version):
@@ -225,23 +179,20 @@ def verify(archive, version):
 
 
 def extract(archive, target, version, destination):
-    """Copy the archive's crabx binary to destination/bin and its notices file, when it has one, to destination, refusing any other layout."""
+    """Copy the archive's crabx binary to destination/bin and its notices file to destination, refusing any other layout."""
     filename = "crabx.exe" if "windows" in target else "crabx"
     root = f"crabx-{target}-v{version}/"
-    # Archives built before the pipeline carried notices hold only the binary.
     with tarfile.open(archive, "r:gz") as tar:
         files = [member for member in tar.getmembers() if member.isfile()]
         members = {member.name: member for member in files}
-        if len(members) != len(files) or root + filename not in members or set(members) - {root + filename, root + NOTICES}:
-            raise ValueError(f"{archive.name} holds {sorted(members)}, not {root + filename} and optionally {root + NOTICES}")
+        if len(members) != len(files) or set(members) != {root + filename, root + NOTICES}:
+            raise ValueError(f"{archive.name} holds {sorted(members)}, not {root + filename} and {root + NOTICES}")
         (destination / "bin").mkdir(parents=True)
         for name, path in ((filename, destination / "bin" / filename), (NOTICES, destination / NOTICES)):
-            if root + name in members:
-                with tar.extractfile(members[root + name]) as source, open(path, "wb") as dest:
-                    shutil.copyfileobj(source, dest)
+            with tar.extractfile(members[root + name]) as source, open(path, "wb") as dest:
+                shutil.copyfileobj(source, dest)
     (destination / "bin" / filename).chmod(0o755)
-    if (destination / NOTICES).exists():
-        (destination / NOTICES).chmod(0o644)
+    (destination / NOTICES).chmod(0o644)
 
 
 def manifest(name, version, description, **fields):
