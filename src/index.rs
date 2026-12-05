@@ -69,8 +69,7 @@ impl fmt::Display for MinimumAge {
 }
 
 /// The stable, non-yanked releases crabx last read from a crate's sparse-index file.
-// It lives in its own file because 0.1's refresh state rejects unknown fields, and its
-// validator stands only for the releases stored beside it.
+// Its validator stands only for the releases stored beside it.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Index {

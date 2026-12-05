@@ -798,7 +798,6 @@ pkg-url = "http://{address}/{url}"
 					let ratchet = Ratchet {
 						dir: stage.path().join("trust"),
 						name: manifest.name.clone(),
-						caches: vec![],
 					};
 					let package = Package {
 						ratchet: &ratchet,
@@ -1010,7 +1009,6 @@ pkg-url = "http://{address}/{url}"
 		let ratchet = crate::ratchet::Ratchet {
 			dir: stage.path().join("attested"),
 			name: "tool".into(),
-			caches: Vec::new(),
 		};
 		let package = Package {
 			ratchet: &ratchet,

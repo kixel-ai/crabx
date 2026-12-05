@@ -75,28 +75,6 @@ pub fn github_token() -> Result<Option<String>> {
 	Ok(None)
 }
 
-/// Whether GitHub accepts the token, asked once with the rate-limit endpoint, which spends no
-/// quota. Anything but a 401 counts as accepted, leaving the error to the query that needed it.
-pub async fn github_token_accepted() -> bool {
-	static ACCEPTED: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
-	*ACCEPTED
-		.get_or_init(|| async {
-			let (Ok(Some(token)), Ok(client)) = (github_token(), client()) else {
-				return true;
-			};
-			let response = client
-				.get("https://api.github.com/rate_limit")
-				.header("Accept", "application/vnd.github+json")
-				.bearer_auth(token)
-				// Leaves the 30 s discovery deadline room for the query this check precedes.
-				.timeout(Duration::from_secs(10))
-				.send()
-				.await;
-			!matches!(response, Ok(r) if r.status() == reqwest::StatusCode::UNAUTHORIZED)
-		})
-		.await
-}
-
 /// The error for a token GitHub rejects.
 pub const REJECTED_TOKEN: &str = "GitHub rejected the GH_TOKEN or GITHUB_TOKEN token; replace or unset it";
 
@@ -226,7 +204,6 @@ pub async fn refresh(cache: &Cache, name: &str, args: &Args, age: MinimumAge) ->
 }
 
 /// A background refresh's last error, kept until a refresh succeeds.
-// 0.1's `refresh.json` rejects unknown fields, so this state lives in a file of its own.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Failure {

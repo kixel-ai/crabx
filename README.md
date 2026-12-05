@@ -168,12 +168,9 @@ author releases, in any mode. From then on it refuses to cache or run an unattes
 of that crate, since GitHub answers an archive swapped for an unattested one as if it were never
 attested: an unpinned run runs the newest attested release it has cached instead, and its background
 update reports the refusal. A pinned run fails, as does an unpinned one with no runnable attested
-release cached, such as when the only attestation found is in 0.1's cache, whose entries can't run.
-The error names the marker file to delete if the author stopped attesting on purpose, or `--build`
-to compile it instead. Quickinstall's builds and `--build` are unaffected. On its first
-run that enforces this, crabx seeds it from every attestation already in its own and 0.1's caches,
-once per crate; an attested release a crabx without this check (0.1, or a 0.2 release before it) caches
-afterward does not count until crabx verifies one itself. `--require-attestation` refuses any
+release cached. The error names the marker file to delete if the author stopped attesting on purpose,
+or `--build` to compile it instead. Quickinstall's builds and `--build` are unaffected.
+`--require-attestation` refuses any
 release without a verified attestation from the first run, for CI and other strict callers; it
 excludes `--build` and `--allow-quickinstall`, never compiles a release with no usable prebuilt
 binary nor runs one a default run compiled, and background updates and launchers keep it.
