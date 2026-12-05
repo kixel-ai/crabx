@@ -26,7 +26,8 @@ jobs:
             echo '::error::The crabx pipeline supports public repositories only.'
             exit 1
           fi
-      # Read new job identity fields through JSON until actionlint knows their types.
+      # Fails when a job.workflow_* field is empty, so checking out the pipeline can't silently
+      # fall back to the caller's repository.
       - id: identity
         env:
           JOB: ${{ toJSON(job) }}
@@ -68,7 +69,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      # Read new job identity fields through JSON until actionlint knows their types.
+      # Fails when a job.workflow_* field is empty, so checking out the pipeline can't silently
+      # fall back to the caller's repository.
       - id: identity
         env:
           JOB: ${{ toJSON(job) }}

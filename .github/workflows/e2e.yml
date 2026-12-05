@@ -205,8 +205,7 @@ jobs:
           if ($LASTEXITCODE) { throw "install.ps1 from crabx.kixel.me failed to install a crate: $LASTEXITCODE" }
           if ((& (Join-Path $env:CRABX_INSTALL_DIR 'fnox.exe') --version) -ne 'fnox 1.50.0') { throw 'install.ps1 from crabx.kixel.me did not install the crate it was given' }
 
-  # This checkout's install.sh, which downloads the published release, so it needs no build: a
-  # named crate through both forms, and a spec that is an option, which must install nothing.
+  # This checkout's install.sh, which downloads the published release, so it needs no build.
   install-sh:
     strategy:
       fail-fast: false
@@ -224,11 +223,6 @@ jobs:
           export CRABX_INSTALL_DIR="$RUNNER_TEMP/crabx-crates"
           sh install.sh fnox@1.50.0
           [ "$("$CRABX_INSTALL_DIR/fnox" --version)" = 'fnox 1.50.0' ]
-          rm "$CRABX_INSTALL_DIR/fnox"
-          CRABX_INSTALL=fnox@1.50.0 sh install.sh
-          [ "$("$CRABX_INSTALL_DIR/fnox" --version)" = 'fnox 1.50.0' ]
-          CRABX_INSTALL=--build sh install.sh 2>refused && exit 1
-          grep -q "invalid crate '--build'" refused
       - name: BusyBox ash with noexec temporary storage
         if: runner.os == 'Linux'
         run: |

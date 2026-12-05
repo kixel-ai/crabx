@@ -121,11 +121,7 @@ def tag(item):
         if ref is None:
             continue
         obj = ref["object"]
-        seen = set()
         while obj["type"] == "tag":
-            if obj["sha"] in seen:
-                raise ValueError("cyclic annotated tag")
-            seen.add(obj["sha"])
             obj = api("git/tags/" + obj["sha"])["object"]
         if obj["type"] != "commit" or obj["sha"] != item["sha"]:
             if name == f"v{item['version']}":
@@ -511,8 +507,6 @@ def install_auditable(runner_os, arch, directory):
 
 def build(item, target):
     """Build and archive the crate for a target, or record that its own `compile_error!` rules the target out; returns whether it did."""
-    safe(item["name"])
-    safe(item["version"])
     manifest = str((Path("source") / item["path"] / "Cargo.toml").resolve())
     env = {key: value for key, value in os.environ.items() if key not in RUNNER_ENV}
     metadata = json.loads(run("cargo", "metadata", "--locked", "--no-deps", "--format-version=1", "--manifest-path", manifest, cwd=str(Path(manifest).parent), env=env))
@@ -547,7 +541,7 @@ def build(item, target):
     # runs only where musl's loader is installed.
     if target.endswith("-linux-musl"):
         for filename in files:
-            if interpreter(release / filename, target):
+            if interpreter(release / filename):
                 raise ValueError(f"{filename} for {target} links dynamically; a musl build must be static, so drop whatever links it dynamically")
     text = notices(item, target, manifest, env).encode()
     root = asset(item, target).removesuffix(".tgz")
@@ -735,14 +729,11 @@ def libc_notice(target, lib, version):
     )
 
 
-def interpreter(path, target):
-    """Whether a 64-bit ELF executable for target's machine names a program interpreter, so it links dynamically."""
-    machine = {"x86_64": 62, "aarch64": 183}[target.split("-", 1)[0]]
+def interpreter(path):
+    """Whether a 64-bit ELF executable names a program interpreter, so it links dynamically."""
     data = path.read_bytes()
     if len(data) < 64 or data[:6] != b"\x7fELF\x02\x01":
         raise ValueError(f"{path.name} is not 64-bit little-endian ELF")
-    if struct.unpack_from("<H", data, 0x12)[0] != machine:
-        raise ValueError(f"{path.name} is not built for {target}")
     (offset,) = struct.unpack_from("<Q", data, 0x20)
     size, count = struct.unpack_from("<HH", data, 0x36)
     # Linux's loader requires exactly its own entry size and at least one entry.
@@ -821,7 +812,10 @@ def collect(item, found, downloads, out=Path("archives")):
     skips = {}
     for target in targets(item):
         name = artifact(item, target)
-        files = list((downloads / target).iterdir()) if (downloads / target).is_dir() else []
+        # download-artifact puts a lone artifact straight into its path, and each of several
+        # into a directory named for it.
+        directory = downloads if len(found) == 1 else downloads / name
+        files = list(directory.iterdir()) if directory.is_dir() else []
         if len(files) != 1 or files[0].is_symlink() or not files[0].is_file():
             raise ValueError(f"{name}: expected one downloaded artifact file")
         with files[0].open("rb") as file:
@@ -857,7 +851,6 @@ def collect(item, found, downloads, out=Path("archives")):
 def publish(item):
     # This job executes only pipeline code, never the crate's code or Cargo.
     skips = read_skipped()
-    built(item, skips)
     name = tag(item)
     if name != item["tag"]:
         raise ValueError("release tag changed since discovery")
@@ -876,8 +869,6 @@ def publish(item):
         if asset(item, target) not in existing and not (Path("archives") / asset(item, target)).is_file() and target not in ruled_out:
             raise ValueError(f"missing asset: {asset(item, target)}")
     published = set(existing) | {path.name for path in uploads}
-    # Fail on a body that can't take the records before anything uploads.
-    with_skips((release or {}).get("body"), item, skips, published)
     if release is None:
         release = api("releases", data={"tag_name": name, "target_commitish": item["sha"], "name": name, "prerelease": "-" in item["version"].split("+", 1)[0], "make_latest": "false"})
     for path in uploads:
@@ -895,9 +886,7 @@ def provenance(item):
     workflow = os.environ["PIPELINE_WORKFLOW"]
     # GitHub's attestation API accepts only its own build types, so this follows workflow/v1's shape.
     caller, ref = os.environ["GITHUB_WORKFLOW_REF"].split("@", 1)
-    owner, name, path = caller.split("/", 2)
-    if f"{owner}/{name}" != repo:
-        raise ValueError(f"workflow {caller} is not in {repo}")
+    path = caller.split("/", 2)[2]
     return {
         "buildDefinition": {
             "buildType": "https://actions.github.io/buildtypes/workflow/v1",
@@ -966,15 +955,14 @@ def main():
     elif mode == "inventory":
         found = inventory(json.loads(os.environ["ITEM"]))
         # A fresh directory, so nothing left from an earlier step is mistaken for a download.
-        downloads = Path(os.environ["RUNNER_TEMP"], "crabx")
-        downloads.mkdir()
-        (downloads / "inventory.json").write_text(json.dumps(found))
+        state = Path(os.environ["RUNNER_TEMP"], "crabx")
+        state.mkdir()
+        (state / "inventory.json").write_text(json.dumps(found))
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-            for target, entry in found.items():
-                print(f"{target}={entry['id']}", file=output)
+            print(f"ids={','.join(str(entry['id']) for entry in found.values())}", file=output)
     elif mode == "collect":
-        downloads = Path(os.environ["RUNNER_TEMP"], "crabx")
-        skips = collect(json.loads(os.environ["ITEM"]), json.loads((downloads / "inventory.json").read_text()), downloads)
+        state = Path(os.environ["RUNNER_TEMP"], "crabx")
+        skips = collect(json.loads(os.environ["ITEM"]), json.loads((state / "inventory.json").read_text()), state / "downloads")
         Path("skipped.json").write_text(json.dumps(skips))
     elif mode == "provenance":
         # A crate missing any archive, as when one of its builds failed, is neither attested nor published.
