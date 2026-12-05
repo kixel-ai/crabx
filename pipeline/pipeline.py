@@ -869,6 +869,8 @@ def publish(item):
         if asset(item, target) not in existing and not (Path("archives") / asset(item, target)).is_file() and target not in ruled_out:
             raise ValueError(f"missing asset: {asset(item, target)}")
     published = set(existing) | {path.name for path in uploads}
+    # Fail on a body that can't take the records before anything uploads.
+    with_skips((release or {}).get("body"), item, skips, published)
     if release is None:
         release = api("releases", data={"tag_name": name, "target_commitish": item["sha"], "name": name, "prerelease": "-" in item["version"].split("+", 1)[0], "make_latest": "false"})
     for path in uploads:
