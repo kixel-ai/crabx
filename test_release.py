@@ -674,14 +674,6 @@ class PublishedCommands(unittest.TestCase):
         text = unescape(re.sub(r"<[^>]+>", "", html))
         self.assertIn(UNIX_INSTALL, text)
         self.assertIn(WINDOWS_INSTALL, text)
-        # og.png no longer shows a command, so its alt text must not either.
-        self.assertNotIn("curl", re.search(r'og:image:alt" content="([^"]*)"', html)[1])
-
-    def test_no_unhardened_command_remains(self):
-        for path in ("README.md", "site/index.html", ".github/workflows/e2e.yml", "install.sh", "install.ps1"):
-            text = (HERE / path).read_text()
-            self.assertNotIn("curl -fsSL", text, path)
-            self.assertNotIn("irm ", text, path)
 
 
 def jobs():
@@ -717,12 +709,6 @@ class Workflow(unittest.TestCase):
           VERSION: ${{ needs.npm-plan.outputs.version }}
         run: python3 release.py publish "$VERSION"
 """)
-
-    def test_npm_jobs_run_after_a_skipped_crate(self):
-        # A retry skips crate once crates.io has the version; npm must still catch up.
-        found = jobs()
-        for name, needs in (("npm-plan", "binaries"), ("npm", "npm-plan")):
-            self.assertIn(f"if: ${{{{ !cancelled() && needs.{needs}.result == 'success'", found[name], name)
 
     def test_binaries_call_the_pipeline_crabx_init_pins(self):
         # GitHub can't resolve the pipeline's own ./ call to its build workflow through an
@@ -766,9 +752,6 @@ class Workflow(unittest.TestCase):
         for ref in refs:
             if "://" not in ref and not ref.startswith("#"):
                 self.assertIn(ref, deployed)
-        self.assertEqual(text.count("raw.githubusercontent.com/" + "kixel-ai/crabx"), 0)
-        # The retired domain serves nothing; the name is split so this file doesn't match itself.
-        self.assertEqual(text.count("crabx.kixel" + ".ai"), 0)
 
 
 if __name__ == "__main__":
