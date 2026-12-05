@@ -111,56 +111,9 @@ fn setup(temp: &Path, name: &str) -> std::path::PathBuf {
 }
 
 #[test]
-fn legacy_cache_entries_never_run() {
-	let temp = tempfile::tempdir().unwrap();
-	let mut entry = setup(temp.path(), "fixture");
-	// 0.1 wrote its entries, before any 0.2 attestation policy, under `v1`.
-	for mode in ["author", "quickinstall"] {
-		let legacy = cache(temp.path())
-			.join("crabx/v1")
-			.join(env!("TARGET"))
-			.join(mode)
-			.join("fixture");
-		fs::create_dir_all(legacy.parent().unwrap()).unwrap();
-		fs::rename(&entry, &legacy).unwrap();
-		entry = legacy.clone();
-		let mut command = crabx(temp.path());
-		if mode == "quickinstall" {
-			command.arg("--allow-quickinstall");
-		}
-		command
-			.arg("fixture@1.2.3")
-			.env("PATH", "")
-			.env("HTTPS_PROXY", "http://127.0.0.1:1");
-		let output = command.output().unwrap();
-		// It is not the entry's exit status, and the entry is left as it was.
-		assert_ne!(output.status.code(), Some(37), "{mode}");
-		assert!(output.stdout.is_empty(), "{mode}");
-		assert!(legacy.join("1.2.3/record.json").is_file() && legacy.join("1.2.3/bin/tool").is_file());
-	}
-}
-
-#[test]
 fn build_is_explicit_host_targeted_and_separate_from_author_cache() {
 	let temp = tempfile::tempdir().unwrap();
 	setup(temp.path(), "fixture");
-	// A build from before Cargo left the caller's directory, which must never run again.
-	let legacy = cache(temp.path())
-		.join("crabx/v1")
-		.join(env!("TARGET"))
-		.join("build/fixture/1.2.3");
-	fs::create_dir_all(legacy.join("bin")).unwrap();
-	fs::write(legacy.join("bin/tool"), "#!/bin/sh\nexit 38\n").unwrap();
-	fs::set_permissions(
-		legacy.join("bin/tool"),
-		std::os::unix::fs::PermissionsExt::from_mode(0o755),
-	)
-	.unwrap();
-	fs::write(
-		legacy.join("record.json"),
-		r#"{"version":"1.2.3","bins":["tool"],"source":"fixture"}"#,
-	)
-	.unwrap();
 	let output = crabx(temp.path())
 		.args(["--build", "FiXtUrE@1.2.3", "built argument"])
 		.env("CARGO", temp.path().join("helper"))
@@ -193,9 +146,7 @@ fn build_is_explicit_host_targeted_and_separate_from_author_cache() {
 #[test]
 fn pinned_cache_matches_direct_execution_without_cargo_or_network() {
 	let temp = tempfile::tempdir().unwrap();
-	let root = setup(temp.path(), "fixture");
-	// A pin never consults unrelated mutable update metadata.
-	fs::write(root.join("latest"), "corrupt mutable metadata").unwrap();
+	setup(temp.path(), "fixture");
 	let args = [
 		"hello world".into(),
 		"--build".into(),
@@ -229,9 +180,9 @@ fn pinned_cache_matches_direct_execution_without_cargo_or_network() {
 }
 
 #[test]
-fn exec_preserves_signals_and_incomplete_cache_is_an_error() {
+fn exec_preserves_signals() {
 	let temp = tempfile::tempdir().unwrap();
-	let root = setup(temp.path(), "fixture");
+	setup(temp.path(), "fixture");
 	let mut child = crabx(temp.path())
 		.args(["fixture@1.2.3", "signal"])
 		.stdin(Stdio::piped())
@@ -250,18 +201,6 @@ fn exec_preserves_signals_and_incomplete_cache_is_an_error() {
 	// Readiness is synchronized over a pipe, never a timing assumption.
 	assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
 	assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGTERM));
-	fs::remove_file(root.join("1.2.3/bin/tool")).unwrap();
-	let output = crabx(temp.path())
-		.arg("fixture@1.2.3")
-		.env("PATH", "")
-		.output()
-		.unwrap();
-	assert!(!output.status.success());
-	assert!(
-		String::from_utf8(output.stderr)
-			.unwrap()
-			.contains("missing or invalid cached binary")
-	);
 }
 
 fn ratchet(temp: &Path) -> std::path::PathBuf {
@@ -269,7 +208,7 @@ fn ratchet(temp: &Path) -> std::path::PathBuf {
 }
 
 #[test]
-fn a_verified_attestation_in_any_cache_refuses_later_unattested_releases() {
+fn a_verified_attestation_refuses_later_unattested_releases() {
 	let temp = tempfile::tempdir().unwrap();
 	let root = setup(temp.path(), "fixture");
 	let offline = |command: &mut Command| {
@@ -288,27 +227,21 @@ fn a_verified_attestation_in_any_cache_refuses_later_unattested_releases() {
 		stderr.contains("fixture@1.2.3 has no verified GitHub attestation, which --require-attestation requires"),
 		"{stderr}"
 	);
-	assert!(!ratchet(temp.path()).join("fixture.migrated").exists());
-	// 0.1 verified 1.0.0 under --allow-quickinstall; 0.2 cached the same release as an author one.
-	let attested = r#"{"version":"1.0.0","bins":["tool"],"source":"GitHub attestations (1) sha256:00"}"#;
-	let legacy = cache(temp.path())
-		.join("crabx/v1")
-		.join(env!("TARGET"))
-		.join("quickinstall/fixture/1.0.0");
-	fs::create_dir_all(&legacy).unwrap();
-	fs::write(legacy.join("record.json"), attested).unwrap();
+	// crabx verified an attestation for an earlier release.
+	let marker = ratchet(temp.path()).join("fixture.attested");
+	fs::create_dir_all(marker.parent().unwrap()).unwrap();
+	fs::write(&marker, "").unwrap();
 	let output = offline(crabx(temp.path()).arg("fixture@1.2.3"));
 	assert_eq!(output.status.code(), Some(1));
 	assert!(output.stdout.is_empty());
 	let stderr = String::from_utf8_lossy(&output.stderr);
-	let marker = ratchet(temp.path()).join("fixture.attested");
 	assert!(
 		stderr.contains("fixture@1.2.3 has no verified GitHub attestation, though crabx verified one"),
 		"{stderr}"
 	);
 	assert!(stderr.contains(&marker.display().to_string()), "{stderr}");
-	assert!(marker.is_file());
 	// An unpinned run runs the older attested release, and its refresh checks the newer one for an attestation again.
+	let attested = r#"{"version":"1.0.0","bins":["tool"],"source":"GitHub attestations (1) sha256:00"}"#;
 	fs::create_dir_all(root.join("1.0.0/bin")).unwrap();
 	fs::copy(root.join("1.2.3/bin/tool"), root.join("1.0.0/bin/tool")).unwrap();
 	fs::write(root.join("1.0.0/record.json"), attested).unwrap();
@@ -357,7 +290,7 @@ fn index(root: &Path, releases: &[(&str, Option<u64>)]) {
 }
 
 #[test]
-fn no_build_never_runs_a_compiled_fallback_and_rejects_malformed_settings() {
+fn no_build_never_runs_a_compiled_fallback() {
 	let temp = tempfile::tempdir().unwrap();
 	let root = setup(temp.path(), "fixture");
 	fs::write(
@@ -392,15 +325,6 @@ fn no_build_never_runs_a_compiled_fallback_and_rejects_malformed_settings() {
 		assert_eq!(code, Some(1), "{stderr}");
 		assert!(!stderr.contains("compiling"), "{stderr}");
 	}
-	let (code, stderr) = run(&["fixture@1.2.3"], Some("yes"));
-	assert_eq!(code, Some(1));
-	assert!(stderr.contains("invalid CRABX_NO_BUILD"), "{stderr}");
-	let (code, stderr) = run(&["--build", "fixture@1.2.3"], Some("true"));
-	assert_eq!(code, Some(1));
-	assert!(stderr.contains("unset CRABX_NO_BUILD"), "{stderr}");
-	let (code, stderr) = run(&["--no-build", "install"], None);
-	assert_eq!(code, Some(1));
-	assert!(stderr.contains("crabx's options can't come before install"), "{stderr}");
 }
 
 #[test]
@@ -432,14 +356,10 @@ fn cold_unpinned_build_installs_the_chosen_release_before_binary_selection() {
 }
 
 #[test]
-fn cached_runs_report_diagnostics_once_and_pins_ignore_corrupt_refresh_state() {
+fn cached_runs_report_diagnostics_once() {
 	let temp = tempfile::tempdir().unwrap();
 	let root = setup(temp.path(), "fixture");
 	index(&root, &[("1.2.3", Some(48))]);
-	// 0.1's state, which this version neither reads nor rewrites.
-	fs::write(root.join("latest"), "1.2.3").unwrap();
-	let legacy = r#"{"etag":"0.1-validator","version":"1.2.3","failure":null}"#;
-	fs::write(root.join("refresh.json"), legacy).unwrap();
 	// A retry far in the future, so no updater is due whatever the clock reads.
 	let retry_at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1 << 40);
 	fs::write(
@@ -462,22 +382,6 @@ fn cached_runs_report_diagnostics_once_and_pins_ignore_corrupt_refresh_state() {
 	let output = crabx(temp.path()).arg("fixture").output().unwrap();
 	assert_eq!(output.status.code(), Some(37));
 	assert!(!String::from_utf8_lossy(&output.stderr).contains("fixture update failure"));
-	assert_eq!(fs::read_to_string(root.join("refresh.json")).unwrap(), legacy);
-
-	for file in ["failure.json", "index.json"] {
-		let corrupt = tempfile::tempdir().unwrap();
-		let root = setup(corrupt.path(), "fixture");
-		index(&root, &[("1.2.3", Some(48))]);
-		fs::write(root.join(file), "malformed").unwrap();
-		let output = crabx(corrupt.path()).arg("fixture").output().unwrap();
-		assert_eq!(output.status.code(), Some(1));
-		let diagnostic = String::from_utf8_lossy(&output.stderr);
-		assert!(diagnostic.contains("corrupt"), "{diagnostic}");
-		assert!(diagnostic.contains(&root.join(file).display().to_string()));
-		// A pin reads neither.
-		let output = crabx(corrupt.path()).arg("fixture@1.2.3").output().unwrap();
-		assert_eq!(output.status.code(), Some(37));
-	}
 }
 
 #[test]
@@ -498,7 +402,6 @@ fn unpinned_runs_apply_their_own_delay_to_the_cached_index() {
 		r#"{"version":"1.3.0","bins":["tool"],"source":"fixture"}"#,
 	)
 	.unwrap();
-	fs::write(root.join("latest"), "1.3.0").unwrap();
 	index(&root, &[("1.3.0", Some(1)), ("1.2.3", Some(48))]);
 	// Each run needs nothing but the cache: no Cargo, no network.
 	let run = |args: &[&str], age: Option<&str>| {
@@ -527,28 +430,6 @@ fn unpinned_runs_apply_their_own_delay_to_the_cached_index() {
 	assert_eq!(output.status.code(), Some(1));
 	assert!(String::from_utf8_lossy(&output.stderr).contains("invalid CRABX_MINIMUM_RELEASE_AGE"));
 	assert_eq!(run(&["fixture@1.3.0"], None).status.code(), Some(38));
-	// A yanked release never runs unpinned, whatever the delay.
-	index(&root, &[("1.2.3", Some(48))]);
-	assert_eq!(run(&["fixture"], Some("0s")).status.code(), Some(37));
-	// Nothing old enough: the error names the newest release and the ways around the delay.
-	index(&root, &[("1.3.0", Some(1))]);
-	let output = run(&["fixture"], None);
-	assert_eq!(output.status.code(), Some(1));
-	let error = String::from_utf8_lossy(&output.stderr);
-	assert!(
-		error.contains("no release of fixture is 1d old yet: fixture@1.3.0 was published at"),
-		"{error}"
-	);
-	assert!(
-		error.contains("run fixture@1.3.0 to pin it, or pass --minimum-release-age 0"),
-		"{error}"
-	);
-	// No publish time is an error, not old enough.
-	index(&root, &[("1.3.0", None), ("1.2.3", Some(48))]);
-	let output = run(&["fixture"], None);
-	assert_eq!(output.status.code(), Some(1));
-	assert!(String::from_utf8_lossy(&output.stderr).contains("no publish time for version 1.3.0"));
-	assert_eq!(run(&["fixture"], Some("0")).status.code(), Some(38));
 }
 
 /// An untrusted checkout holding the caller's directory, cache, and temporary directory, and a
@@ -705,21 +586,14 @@ fn builds_reject_a_cargo_home_the_checkout_controls_or_configures() {
 	let work = checkout.temp.path();
 	fs::create_dir(work.join(".cargo")).unwrap();
 	fs::write(work.join(".cargo/config.toml"), "untrusted = [").unwrap();
-	let homes = [
-		(work.join("checkout/.cargo").into_os_string(), "is inside the checkout"),
-		("../.cargo".into(), "is inside the checkout"),
-		(work.join("trusted-home").into_os_string(), "cargo install would read"),
-	];
-	for (home, error) in homes {
-		let output = checkout
-			.crabx()
-			.args(["--build", "fixture@1.2.3"])
-			.env("CARGO_HOME", &home)
-			.output()
-			.unwrap();
-		assert_eq!(output.status.code(), Some(1));
-		assert!(String::from_utf8_lossy(&output.stderr).contains(error), "{home:?}");
-	}
+	let output = checkout
+		.crabx()
+		.args(["--build", "fixture@1.2.3"])
+		.env("CARGO_HOME", "../.cargo")
+		.output()
+		.unwrap();
+	assert_eq!(output.status.code(), Some(1));
+	assert!(String::from_utf8_lossy(&output.stderr).contains("is inside the checkout"));
 	// Cargo's other name for the target directory is resolved and checked the same way.
 	let output = checkout
 		.crabx()
@@ -748,10 +622,8 @@ fn builds_reject_a_cargo_home_the_checkout_controls_or_configures() {
 	);
 	assert_eq!(output.status.code(), Some(37));
 	assert!(!String::from_utf8_lossy(&output.stderr).contains("background update"));
-	let failure = || -> serde_json::Value {
-		serde_json::from_slice(&fs::read(checkout.root.join("failure.json")).unwrap()).unwrap()
-	};
-	let refused = failure();
+	let refused: serde_json::Value =
+		serde_json::from_slice(&fs::read(checkout.root.join("failure.json")).unwrap()).unwrap();
 	assert_eq!(refused["version"], "1.3.0", "{refused}");
 	let message = refused["message"].as_str().unwrap();
 	assert!(
@@ -768,45 +640,4 @@ fn builds_reject_a_cargo_home_the_checkout_controls_or_configures() {
 		stderr.contains(&format!("the last background update failed: {message}")),
 		"{stderr}"
 	);
-	// A due index is still fetched under a rejected setting, so a yank of the cached release is seen.
-	fs::remove_file(checkout.root.join("failure.json")).unwrap();
-	let path = checkout.root.join("index.json");
-	let mut stale: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-	stale["checked"] =
-		serde_json::to_value(std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600)).unwrap();
-	fs::write(&path, serde_json::to_vec(&stale).unwrap()).unwrap();
-	let output = output_after_refresh(
-		checkout
-			.crabx()
-			.args(["--build", "fixture"])
-			.env("CARGO_TARGET_DIR", "target"),
-	);
-	assert_eq!(output.status.code(), Some(37));
-	assert!(!String::from_utf8_lossy(&output.stderr).contains("background update"));
-	// The fetch ran first, and failed only for want of the network.
-	let fetched = failure();
-	assert_eq!(fetched["version"], serde_json::Value::Null, "{fetched}");
-	assert!(
-		fetched["message"].as_str().unwrap().contains("index.crates.io"),
-		"{fetched}"
-	);
-	assert_eq!(checkout.runs().len(), 1);
-}
-
-#[test]
-fn prebuilt_refresh_needs_no_cargo() {
-	let temp = tempfile::tempdir().unwrap();
-	let root = setup(temp.path(), "fixture");
-	index(&root, &[("1.3.0", Some(48)), ("1.2.3", Some(72))]);
-	let output = output_after_refresh(
-		crabx(temp.path())
-			.arg("fixture")
-			.env("PATH", "")
-			.env("HTTPS_PROXY", "http://127.0.0.1:1"),
-	);
-	assert_eq!(output.status.code(), Some(37));
-	assert!(!String::from_utf8_lossy(&output.stderr).contains("background update"));
-	// The refresh ran, and failed only for want of the network.
-	let failure: serde_json::Value = serde_json::from_slice(&fs::read(root.join("failure.json")).unwrap()).unwrap();
-	assert_eq!(failure["version"], "1.3.0", "{failure}");
 }

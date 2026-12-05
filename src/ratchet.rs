@@ -4,7 +4,7 @@
 //! GitHub answers 404 for a digest it holds no attestation for.
 
 use crate::cache::{self, Record};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use std::{
 	fs::{self, File},
 	path::{Path, PathBuf},
@@ -16,19 +16,12 @@ pub struct Ratchet {
 	pub dir: PathBuf,
 	/// The crate's lowercase name.
 	pub name: String,
-	/// The cache roots, one directory per version, the one-time migration scans.
-	pub caches: Vec<PathBuf>,
 }
 
 impl Ratchet {
 	/// Present once any author release of the crate was verified; never deleted by crabx.
 	pub fn marker(&self) -> PathBuf {
 		self.dir.join(format!("{}.attested", self.name))
-	}
-
-	/// Present once the caches that existed before the ratchet were scanned for attested releases.
-	fn migrated(&self) -> PathBuf {
-		self.dir.join(format!("{}.migrated", self.name))
 	}
 
 	fn lock(&self) -> Result<File> {
@@ -46,66 +39,18 @@ impl Ratchet {
 
 	/// Record that an author release of the crate was verified.
 	pub fn activate(&self) -> Result<()> {
-		if exists(&self.marker())? && exists(&self.migrated())? {
+		if exists(&self.marker())? {
 			return Ok(());
 		}
 		let lock = self.lock()?;
 		// Waits for every admitted unattested release to finish publishing or launching.
 		lock.lock()?;
-		cache::atomic(&self.marker(), b"")?;
-		// No scan is needed now, and one would undo a later deletion of the marker.
-		cache::atomic(&self.migrated(), b"")
+		cache::atomic(&self.marker(), b"")
 	}
 
-	/// Whether the ratchet is active, seeding it once from the caches earlier crabx versions wrote.
+	/// Whether the ratchet is active.
 	pub fn active(&self) -> Result<bool> {
-		let marker = self.marker();
-		if exists(&marker)? {
-			return Ok(true);
-		}
-		if exists(&self.migrated())? {
-			return Ok(false);
-		}
-		let lock = self.lock()?;
-		lock.lock()?;
-		if exists(&marker)? {
-			return Ok(true);
-		}
-		if exists(&self.migrated())? {
-			return Ok(false);
-		}
-		let attested = self.scan()?;
-		if attested {
-			cache::atomic(&marker, b"")?;
-		}
-		cache::atomic(&self.migrated(), b"")?;
-		Ok(attested)
-	}
-
-	/// Whether any cached entry records a verified attestation.
-	fn scan(&self) -> Result<bool> {
-		for root in &self.caches {
-			let entries = match fs::read_dir(root) {
-				Ok(entries) => entries,
-				Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-				Err(e) => return Err(e).with_context(|| format!("list {}", root.display())),
-			};
-			for entry in entries {
-				let entry = entry?;
-				// Published entries have semver names; staging directories and state files do not.
-				let versioned = entry
-					.file_name()
-					.to_str()
-					.is_some_and(|name| semver::Version::parse(name).is_ok());
-				if !versioned || !entry.file_type()?.is_dir() {
-					continue;
-				}
-				if source(&entry.path().join("record.json"))?.is_some_and(|source| attested(&source)) {
-					return Ok(true);
-				}
-			}
-		}
-		Ok(false)
+		exists(&self.marker())
 	}
 
 	/// Admit `record` to be published or run under `required`, refusing an unattested author
@@ -157,27 +102,6 @@ fn exists(path: &Path) -> Result<bool> {
 	path.try_exists().with_context(|| format!("inspect {}", path.display()))
 }
 
-/// The `source` an entry's record names, read loosely since 0.1 wrote it, or None when the entry
-/// has no record, as an interrupted 0.1 install can leave.
-fn source(path: &Path) -> Result<Option<String>> {
-	let file = match File::open(path) {
-		Ok(file) => file,
-		Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-		Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
-	};
-	#[derive(serde::Deserialize)]
-	struct Source {
-		source: String,
-	}
-	match serde_json::from_reader::<_, Source>(std::io::BufReader::new(file)) {
-		Ok(record) => Ok(Some(record.source)),
-		Err(error) => bail!(
-			"corrupt cache record {}, which crabx reads once for verified attestations: {error}; delete its directory",
-			path.display()
-		),
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -193,86 +117,20 @@ mod tests {
 		}
 	}
 
-	/// A ratchet over a 0.2 and a 0.1 cache root.
 	fn ratchet(temp: &Path) -> Ratchet {
 		Ratchet {
 			dir: temp.join("attested"),
 			name: "tool".into(),
-			caches: vec![temp.join("v2"), temp.join("v1")],
 		}
-	}
-
-	fn entry(root: &Path, version: &str, record: &str) {
-		fs::create_dir_all(root.join(version)).unwrap();
-		fs::write(root.join(version).join("record.json"), record).unwrap();
-	}
-
-	#[test]
-	fn migration_seeds_once_from_any_layout() {
-		let temp = tempfile::tempdir().unwrap();
-		let ratchet = ratchet(temp.path());
-		// 0.1's records, staging directories, and state files; only the attested record counts.
-		entry(
-			&temp.path().join("v2"),
-			"2.0.0",
-			r#"{"source":"author release (no published attestation)"}"#,
-		);
-		fs::create_dir_all(temp.path().join("v1/install-x")).unwrap();
-		fs::write(temp.path().join("v1/index.json"), "not a record").unwrap();
-		fs::create_dir_all(temp.path().join("v1/0.9.0")).unwrap();
-		entry(
-			&temp.path().join("v1"),
-			"1.0.0",
-			&format!(r#"{{"version":"1.0.0","bins":[],"source":"{ATTESTED}","extra":1}}"#),
-		);
-		assert!(ratchet.active().unwrap());
-		assert!(ratchet.marker().is_file() && ratchet.migrated().is_file());
-		// The marker outlives every cache entry.
-		fs::remove_dir_all(temp.path().join("v1")).unwrap();
-		assert!(ratchet.active().unwrap());
-	}
-
-	#[test]
-	fn migration_never_rescans() {
-		let temp = tempfile::tempdir().unwrap();
-		let ratchet = ratchet(temp.path());
-		assert!(!ratchet.active().unwrap());
-		assert!(ratchet.migrated().is_file() && !ratchet.marker().exists());
-		// Written after the scan by a crabx without the ratchet: never seen, as the README says.
-		entry(
-			&temp.path().join("v1"),
-			"1.0.0",
-			&format!(r#"{{"source":"{ATTESTED}"}}"#),
-		);
-		assert!(!ratchet.active().unwrap());
-		ratchet.activate().unwrap();
-		assert!(ratchet.active().unwrap());
 	}
 
 	#[test]
 	fn deleting_the_marker_resets_a_live_activation() {
 		let temp = tempfile::tempdir().unwrap();
 		let ratchet = ratchet(temp.path());
-		// The verified release, cached once activation recorded it.
-		entry(
-			&temp.path().join("v2"),
-			"1.0.0",
-			&format!(r#"{{"source":"{ATTESTED}"}}"#),
-		);
 		ratchet.activate().unwrap();
 		fs::remove_file(ratchet.marker()).unwrap();
 		assert!(!ratchet.active().unwrap());
-	}
-
-	#[test]
-	fn migration_fails_on_a_corrupt_record() {
-		let temp = tempfile::tempdir().unwrap();
-		let ratchet = ratchet(temp.path());
-		entry(&temp.path().join("v1"), "1.0.0", "malformed");
-		let error = format!("{:#}", ratchet.active().unwrap_err());
-		let record = Path::new("v1").join("1.0.0").join("record.json");
-		assert!(error.contains(&*record.to_string_lossy()), "{error}");
-		assert!(!ratchet.migrated().exists());
 	}
 
 	#[test]

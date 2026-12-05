@@ -36,7 +36,6 @@ Local changes:
   Discover public GitHub releases with git refs and web asset lists shared across the
   crate's targets and package names. When a web listing is unavailable, only authenticated
   discovery uses the REST API. Tag and listing requests stay on their GitHub origins.
-- Check a token with GitHub once before discovery's first API query. Return a named token
-  error if the check or the REST lookup gets a 401.
+- Return a named token error if the REST lookup gets a 401.
 
 Upstream: https://github.com/cargo-bins/cargo-binstall

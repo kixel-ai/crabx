@@ -87,17 +87,11 @@ impl Cache {
 	// attestation policy, or were built by Cargo in the caller's directory. They stay as 0.1 wrote them.
 	fn under(cache_dir: &Path, spec: &Spec, mode: &str) -> Self {
 		let name = spec.name.to_ascii_lowercase();
-		let host = |layout: &str| cache_dir.join("crabx").join(layout).join(env!("TARGET"));
-		let root = host("v2").join(mode).join(&name);
-		// Every layout and mode that can hold a verified author release, 0.1's included.
-		let caches = ["v2", "v1"]
-			.into_iter()
-			.flat_map(|layout| ["author", "quickinstall"].map(|mode| host(layout).join(mode).join(&name)))
-			.collect();
+		let host = cache_dir.join("crabx/v2").join(env!("TARGET"));
+		let root = host.join(mode).join(&name);
 		let ratchet = Ratchet {
-			dir: host("v2").join("attested"),
+			dir: host.join("attested"),
 			name,
-			caches,
 		};
 		Self { root, ratchet }
 	}
@@ -108,7 +102,6 @@ impl Cache {
 		let ratchet = Ratchet {
 			dir: root.join("attested"),
 			name: "fixture".into(),
-			caches: vec![root.clone()],
 		};
 		Self { root, ratchet }
 	}
@@ -118,7 +111,6 @@ impl Cache {
 	}
 
 	/// The versions with a cache entry, which `load` then checks is complete.
-	// 0.1 also wrote `latest`, which another delay may have chosen, so nothing reads it.
 	pub fn installed(&self) -> Result<BTreeSet<Version>> {
 		let entries = match fs::read_dir(&self.root) {
 			Ok(entries) => entries,
@@ -256,7 +248,6 @@ mod tests {
 		let version = Version::new(2, 3, 4);
 		assert!(cache.load(&version).unwrap().is_none());
 		assert!(cache.installed().unwrap().is_empty());
-		fs::write(cache.root.join("latest"), "9.9.9").unwrap();
 		fs::create_dir(cache.root.join("install-1.0.0")).unwrap();
 		fs::create_dir(cache.version(&version)).unwrap();
 		assert_eq!(cache.installed().unwrap(), BTreeSet::from([version.clone()]));
@@ -308,13 +299,6 @@ mod tests {
 			);
 			assert!(cache.load(&version).unwrap().is_none());
 			assert!(cache.installed().unwrap().is_empty());
-			// Publishing beside it renames into a directory of its own and leaves the old one intact.
-			let _lock = cache.lock().unwrap();
-			let stage = cache.stage().unwrap();
-			fs::write(stage.path().join("record.json"), "{}").unwrap();
-			fs::rename(stage.path(), cache.version(&version)).unwrap();
-			assert!(entry.join("record.json").is_file() && entry.join("bin/tool").is_file());
-			assert!(!legacy(mode).join("lock").exists());
 		}
 	}
 

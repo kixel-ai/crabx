@@ -22,8 +22,7 @@ as "no attestation".
 Non-goals: retrying anything that policy doesn't, retrying past the existing deadlines (the
 120-second `trust::DEADLINE`, the 30-second per-request timeout), and the Sigstore trust-root
 fetch inside `sigstore_verify`'s `TrustedRoot::from_tuf`/`production`, which crabx doesn't send
-itself, and `network::github_token_accepted`'s `rate_limit` probe, which is best-effort: any
-failure but a 401 already counts as accepted and leaves the error to the query it precedes.
+itself.
 
 ## Plan
 
