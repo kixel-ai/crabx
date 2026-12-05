@@ -122,8 +122,7 @@ crabx's launcher in place; deleting a launcher's file also uninstalls it. A crat
 launchers with `--bin`. A launcher's file name is the binary's in ASCII lowercase (`Mixed` installs
 `mixed`); the record keeps the binary's own spelling. It never overwrites a file it didn't
 install there, nor installs a name already installed in another directory. A launcher that runs
-another crate or binary, or one an earlier crabx recorded without a binary whose cached release, the one it
-would run, doesn't show the same binary, is never replaced; delete it first. A binary named `crabx` can't be a launcher. Bare
+another crate or binary is never replaced; delete it first. A binary named `crabx` can't be a launcher. Bare
 `crabx install` also relinks Windows launchers to the crabx it installs; if one interrupted
 there leaves a launcher missing, repeat the command that installed it, with its `@VERSION`
 and options. On Windows it adds the directory to the user's `Path`; on Unix it only says when
@@ -251,8 +250,7 @@ hijacked release is usually yanked within hours, so the delay keeps most of them
 running. `--minimum-release-age DURATION` or `CRABX_MINIMUM_RELEASE_AGE` changes the
 delay, as a whole number of `s`, `m`, `h`, `d`, or `w`, such as `7d`; `0` turns it off.
 A pinned `crate@version` ignores it. A launcher keeps `--minimum-release-age` but not the
-variable, so `crabx install` notes when the variable let an unpinned crate resolve a release
-younger than the default. When no release is old enough, crabx names the newest
+variable. When no release is old enough, crabx names the newest
 and when it qualifies; pin it or pass `--minimum-release-age 0` to run it sooner. A
 release whose index entry has no `pubtime` is an error, not old enough.
 

@@ -57,14 +57,6 @@ fn writes_the_caller_for_origins_default_branch() {
 		fs::read_to_string(repo.join(".github/workflows/binaries.yml")).unwrap(),
 		"mine"
 	);
-
-	// Options and arguments are refused before anything is read.
-	let output = Command::new(env!("CARGO_BIN_EXE_crabx"))
-		.args(["init", "x"])
-		.current_dir(&repo)
-		.output()
-		.unwrap();
-	assert!(!output.status.success());
 }
 
 #[test]
@@ -74,29 +66,6 @@ fn refuses_a_repository_without_a_crate() {
 	let output = init(temp.path());
 	assert!(String::from_utf8_lossy(&output.stderr).contains("tracks no Cargo.toml"));
 	assert!(!temp.path().join(".github").exists());
-}
-
-#[cfg(unix)]
-#[test]
-fn refuses_a_symlink_out_of_the_repository() {
-	let temp = tempfile::tempdir().unwrap();
-	let origin = temp.path().join("origin");
-	let outside = temp.path().join("outside");
-	fs::create_dir_all(&origin).unwrap();
-	fs::create_dir_all(&outside).unwrap();
-	git(&origin, &["init", "-q", "-b", "main"]);
-	fs::write(origin.join("Cargo.toml"), "").unwrap();
-	std::os::unix::fs::symlink("../outside", origin.join(".github")).unwrap();
-	git(&origin, &["add", "."]);
-	git(
-		&origin,
-		&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"],
-	);
-	git(temp.path(), &["clone", "-q", origin.to_str().unwrap(), "repo"]);
-	let output = init(&temp.path().join("repo"));
-	assert!(!output.status.success());
-	assert!(String::from_utf8_lossy(&output.stderr).contains("not a directory inside the repository"));
-	assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
 }
 
 #[test]

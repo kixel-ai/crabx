@@ -25,10 +25,10 @@ fn records(temp: &Path) -> PathBuf {
 	}
 }
 
-/// Run `program`, crabx or a launcher, offline, with every directory under `temp`.
-fn run(temp: &Path, program: &Path, args: &[&str]) -> Output {
-	Command::new(program)
-		.args(args)
+/// `program`, crabx or a launcher, offline, with every directory under `temp`.
+fn command(temp: &Path, program: &Path) -> Command {
+	let mut command = Command::new(program);
+	command
 		.env("HOME", temp)
 		.env("XDG_CACHE_HOME", cache(temp))
 		.env("XDG_STATE_HOME", temp.join("state"))
@@ -37,37 +37,28 @@ fn run(temp: &Path, program: &Path, args: &[&str]) -> Output {
 		.env("HTTPS_PROXY", "http://127.0.0.1:1")
 		.env_remove("CRABX_REFRESH")
 		.env_remove("CRABX_MINIMUM_RELEASE_AGE")
-		.env_remove("CRABX_NO_BUILD")
-		.output()
-		.unwrap()
+		.env_remove("CRABX_NO_BUILD");
+	command
+}
+
+fn run(temp: &Path, program: &Path, args: &[&str]) -> Output {
+	command(temp, program).args(args).output().unwrap()
 }
 
 fn stderr(output: &Output) -> String {
 	String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-/// Cache `fixture@1.2.3` and an index naming it, a program that prints its arguments and exits 37.
+/// Write a program at `path` that prints its arguments, one per line, and exits 37.
+fn program(path: &Path) {
+	fs::write(path, "#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit 37\n").unwrap();
+	fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+/// Cache `fixture@1.2.3`, running the program, and an index naming it.
 fn setup(temp: &Path) -> PathBuf {
-	let source = temp.join("fixture.rs");
-	fs::write(
-		&source,
-		r#"fn main() { println!("{:?}", std::env::args().skip(1).collect::<Vec<_>>()); std::process::exit(37); }"#,
-	)
-	.unwrap();
 	let root = cache(temp).join("crabx/v2").join(env!("TARGET")).join("author/fixture");
-	fs::create_dir_all(root.join("1.2.3/bin")).unwrap();
-	let status = Command::new("rustc")
-		.arg(&source)
-		.arg("-o")
-		.arg(root.join("1.2.3/bin/fixture"))
-		.status()
-		.unwrap();
-	assert!(status.success());
-	fs::write(
-		root.join("1.2.3/record.json"),
-		r#"{"version":"1.2.3","bins":["fixture"],"source":"fixture"}"#,
-	)
-	.unwrap();
+	release(&root, "fixture", "1.2.3", &["fixture"]);
 	// An index, due for its daily check, whose only release is past the default age.
 	let day = Duration::from_secs(24 * 3600);
 	let now = std::time::SystemTime::now();
@@ -103,10 +94,7 @@ fn launchers_pass_every_argument_and_refuse_other_files() {
 	// `--refresh` and crabx's options reach the crate, pinned without a network.
 	let output = run(temp, &bin.join("fixture"), &["--refresh", "--bin", "x"]);
 	assert_eq!(output.status.code(), Some(37), "{}", stderr(&output));
-	assert_eq!(
-		String::from_utf8_lossy(&output.stdout),
-		"[\"--refresh\", \"--bin\", \"x\"]\n"
-	);
+	assert_eq!(String::from_utf8_lossy(&output.stdout), "--refresh\n--bin\nx\n");
 
 	// The installed crabx doesn't copy itself over itself.
 	let output = run(temp, &installed, &["install", "fixture@1.2.3"]);
@@ -181,11 +169,8 @@ fn launchers_pass_every_argument_and_refuse_other_files() {
 	fs::create_dir(&elsewhere).unwrap();
 	fs::write(elsewhere.join("fixture"), "another installer's program").unwrap();
 	let install_elsewhere = || {
-		Command::new(crabx)
+		command(temp, crabx)
 			.args(["install", "fixture@1.2.3"])
-			.env("HOME", temp)
-			.env("XDG_CACHE_HOME", cache(temp))
-			.env("XDG_STATE_HOME", temp.join("state"))
 			.env("CRABX_INSTALL_DIR", &elsewhere)
 			.output()
 			.unwrap()
@@ -280,17 +265,9 @@ fn a_launchers_refresh_runs_no_crate() {
 	let root = setup(temp);
 	// An unpinned install starts the due index check, as an unpinned run does.
 	let (address, request) = proxy();
-	let output = Command::new(env!("CARGO_BIN_EXE_crabx"))
+	let output = command(temp, Path::new(env!("CARGO_BIN_EXE_crabx")))
 		.args(["install", "fixture"])
-		.env("HOME", temp)
-		.env("XDG_CACHE_HOME", cache(temp))
-		.env("XDG_STATE_HOME", temp.join("state"))
-		.env("CRABX_INSTALL_DIR", temp.join("bin"))
-		.env("PATH", "")
 		.env("HTTPS_PROXY", format!("http://{address}"))
-		.env_remove("CRABX_REFRESH")
-		.env_remove("CRABX_MINIMUM_RELEASE_AGE")
-		.env_remove("CRABX_NO_BUILD")
 		.output()
 		.unwrap();
 	assert!(output.status.success(), "{}", stderr(&output));
@@ -304,12 +281,8 @@ fn a_launchers_refresh_runs_no_crate() {
 	let launcher = temp.join("bin/fixture");
 
 	// The marker wins over the launcher's name: this refreshes, failing offline, and runs nothing.
-	let output = Command::new(&launcher)
+	let output = command(temp, &launcher)
 		.arg("fixture")
-		.env("HOME", temp)
-		.env("XDG_CACHE_HOME", cache(temp))
-		.env("XDG_STATE_HOME", temp.join("state"))
-		.env("HTTPS_PROXY", "http://127.0.0.1:1")
 		.env("CRABX_REFRESH", "1")
 		.output()
 		.unwrap();
@@ -321,19 +294,13 @@ fn a_launchers_refresh_runs_no_crate() {
 	// The refresh an unpinned run starts asks the index for a newer version rather than
 	// running the crate again.
 	let (address, receiver) = proxy();
-	let output = Command::new(&launcher)
+	let output = command(temp, &launcher)
 		.arg("argument")
-		.env("HOME", temp)
-		.env("XDG_CACHE_HOME", cache(temp))
-		.env("XDG_STATE_HOME", temp.join("state"))
 		.env("HTTPS_PROXY", format!("http://{address}"))
-		.env_remove("CRABX_REFRESH")
-		.env_remove("CRABX_MINIMUM_RELEASE_AGE")
-		.env_remove("CRABX_NO_BUILD")
 		.output()
 		.unwrap();
 	assert_eq!(output.status.code(), Some(37), "{}", stderr(&output));
-	assert_eq!(String::from_utf8_lossy(&output.stdout), "[\"argument\"]\n");
+	assert_eq!(String::from_utf8_lossy(&output.stdout), "argument\n");
 	// Only a hang reaches this deadline; the refresh connects as soon as it starts.
 	let request = receiver.recv_timeout(Duration::from_secs(120)).unwrap();
 	assert!(request.starts_with("CONNECT index.crates.io:443 "), "{request}");
@@ -353,17 +320,12 @@ fn proxy() -> (std::net::SocketAddr, std::sync::mpsc::Receiver<String>) {
 	(address, receiver)
 }
 
-/// Cache `krate@version` beside `root`'s crate, with `bins` as copies of the fixture program.
+/// Cache `krate@version` beside `root`'s crate, with `bins` as the fixture program.
 fn release(root: &Path, krate: &str, version: &str, bins: &[&str]) {
-	// Compiled once by `setup`, and kept aside so rewriting its own release can't copy it onto itself.
-	let program = root.join("fixture-program");
-	if !program.exists() {
-		fs::copy(root.join("1.2.3/bin/fixture"), &program).unwrap();
-	}
 	let dir = root.parent().unwrap().join(krate).join(version);
 	fs::create_dir_all(dir.join("bin")).unwrap();
 	for bin in bins {
-		fs::copy(&program, dir.join("bin").join(bin)).unwrap();
+		program(&dir.join("bin").join(bin));
 	}
 	let record = serde_json::json!({ "version": version, "bins": bins, "source": "fixture" });
 	fs::write(dir.join("record.json"), record.to_string()).unwrap();
@@ -433,143 +395,18 @@ fn launchers_never_replace_another_crates_or_binary() {
 	let output = run(temp, crabx, &["install", "fixture@1.2.3"]);
 	assert!(output.status.success(), "{}", stderr(&output));
 
-	// Another crate's binary of the same name, found after resolving or, with --bin, before.
-	for args in [
-		&["install", "other@1.0.0"][..],
-		&["install", "--bin", "fixture", "other@1.0.0"],
-	] {
-		let output = run(temp, crabx, args);
-		assert_eq!(output.status.code(), Some(1));
-		assert!(
-			stderr(&output).contains(&format!(
-				"{} already runs fixture from fixture; delete it",
-				temp.join("bin/fixture").display()
-			)),
-			"{}",
-			stderr(&output)
-		);
-	}
+	// Another crate's binary of the same name.
+	let output = run(temp, crabx, &["install", "other@1.0.0"]);
+	assert_eq!(output.status.code(), Some(1));
+	assert!(
+		stderr(&output).contains(&format!(
+			"{} already runs fixture from fixture; delete it",
+			temp.join("bin/fixture").display()
+		)),
+		"{}",
+		stderr(&output)
+	);
 	assert_eq!(recorded(temp, "fixture"), ["--bin=fixture", "fixture@1.2.3"]);
-}
-
-/// Record a launcher as 0.2.x did, which names no binary unless `--bin` was passed.
-fn legacy(temp: &Path, args: &[&str]) {
-	let bin = temp.join("bin");
-	fs::create_dir_all(&bin).unwrap();
-	let _ = fs::remove_file(bin.join("fixture"));
-	std::os::unix::fs::symlink("crabx", bin.join("fixture")).unwrap();
-	fs::create_dir_all(records(temp)).unwrap();
-	let record = serde_json::json!({ "path": bin.join("fixture"), "args": args });
-	fs::write(records(temp).join("fixture.json"), record.to_string()).unwrap();
-}
-
-#[test]
-fn legacy_launchers_are_replaced_only_when_they_run_the_same_binary() {
-	let crabx = Path::new(env!("CARGO_BIN_EXE_crabx"));
-	let refused = |temp: &Path, args: &[&str], runs: &str| {
-		let output = run(temp, crabx, args);
-		assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
-		assert!(
-			stderr(&output).contains(&format!("already runs {runs}; delete it")),
-			"{}",
-			stderr(&output)
-		);
-	};
-	let fresh = || {
-		let dir = tempfile::tempdir().unwrap();
-		let temp = fs::canonicalize(dir.path()).unwrap();
-		let root = setup(&temp);
-		(dir, temp, root)
-	};
-
-	// `crabx install --bin a fixture` named its launcher fixture, and ran a.
-	let (_dir, temp, root) = fresh();
-	release(&root, "fixture", "1.2.3", &["fixture", "a"]);
-	legacy(&temp, &["--bin", "a", "fixture@1.2.3"]);
-	refused(&temp, &["install", "fixture@1.2.3"], "a from fixture");
-
-	// Without --bin, the release's only binary was a; a later release also has fixture.
-	let (_dir, temp, root) = fresh();
-	release(&root, "fixture", "1.2.3", &["a"]);
-	release(&root, "fixture", "1.3.0", &["fixture", "a"]);
-	legacy(&temp, &["fixture@1.2.3"]);
-	refused(&temp, &["install", "fixture@1.3.0"], "a from fixture");
-
-	// An unpinned one ran the newest cached release its delay allows, not a younger one cached
-	// since, whose binary happens to be fixture.
-	let (_dir, temp, root) = fresh();
-	release(&root, "fixture", "1.2.3", &["a"]);
-	release(&root, "fixture", "1.4.0", &["fixture"]);
-	let now = std::time::SystemTime::now();
-	let day = Duration::from_secs(24 * 3600);
-	fs::write(
-		root.join("index.json"),
-		serde_json::to_vec(&serde_json::json!({
-			"etag": null,
-			"checked": now,
-			"releases": [
-				{ "version": "1.4.0", "published": now - Duration::from_secs(3600) },
-				{ "version": "1.2.3", "published": now - 3 * day },
-			],
-		}))
-		.unwrap(),
-	)
-	.unwrap();
-	legacy(&temp, &["fixture"]);
-	refused(&temp, &["install", "fixture@1.4.0"], "a from fixture");
-
-	// Nor one its own attestation policy refuses: it ran the older attested release.
-	let (_dir, temp, root) = fresh();
-	release(&root, "fixture", "1.2.3", &["a"]);
-	release(&root, "fixture", "1.4.0", &["fixture"]);
-	let attested =
-		serde_json::json!({ "version": "1.2.3", "bins": ["a"], "source": "GitHub attestations (1) sha256:00" });
-	fs::write(root.join("1.2.3/record.json"), attested.to_string()).unwrap();
-	// A compiled fallback, which the ratchet admits but --require-attestation refuses.
-	let built = serde_json::json!({ "version": "1.4.0", "bins": ["fixture"], "source": "cargo install --locked" });
-	fs::write(root.join("1.4.0/record.json"), built.to_string()).unwrap();
-	let index = serde_json::json!({
-		"etag": null,
-		"checked": now,
-		"releases": [
-			{ "version": "1.4.0", "published": now - 2 * day },
-			{ "version": "1.2.3", "published": now - 3 * day },
-		],
-	});
-	fs::write(root.join("index.json"), index.to_string()).unwrap();
-	legacy(&temp, &["--require-attestation", "fixture"]);
-	refused(&temp, &["install", "fixture@1.4.0"], "a from fixture");
-
-	// Without an index, nothing says which release it ran.
-	let (_dir, temp, root) = fresh();
-	release(&root, "fixture", "1.4.0", &["fixture"]);
-	legacy(&temp, &["fixture"]);
-	fs::remove_file(root.join("index.json")).unwrap();
-	refused(
-		&temp,
-		&["install", "fixture@1.4.0"],
-		"a binary of fixture that crabx can't tell",
-	);
-
-	// One that nothing cached explains is unknown too.
-	let (_dir, temp, _root) = fresh();
-	legacy(&temp, &["--require-attestation", "fixture@9.9.9"]);
-	refused(
-		&temp,
-		&["install", "fixture@1.2.3"],
-		"a binary of fixture that crabx can't tell",
-	);
-
-	// One that runs the same binary is upgraded, and pinned to it, as is an unpinned one.
-	let (_dir, temp, _root) = fresh();
-	legacy(&temp, &["fixture@1.2.3"]);
-	let output = run(&temp, crabx, &["install", "fixture@1.2.3"]);
-	assert!(output.status.success(), "{}", stderr(&output));
-	fs::remove_file(records(&temp).join("fixture.json")).unwrap();
-	legacy(&temp, &["fixture"]);
-	let output = run(&temp, crabx, &["install", "fixture@1.2.3"]);
-	assert!(output.status.success(), "{}", stderr(&output));
-	assert_eq!(recorded(&temp, "fixture"), ["--bin=fixture", "fixture@1.2.3"]);
 }
 
 #[test]
@@ -702,62 +539,4 @@ fn install_several_then_list_and_uninstall() {
 	}
 	assert!(!run(temp, crabx, &["uninstall"]).status.success());
 	assert!(!run(temp, crabx, &["list", "extra"]).status.success());
-}
-
-#[test]
-fn install_notes_an_age_the_launcher_wont_keep() {
-	let dir = tempfile::tempdir().unwrap();
-	let temp = &fs::canonicalize(dir.path()).unwrap();
-	let root = setup(temp);
-	let now = std::time::SystemTime::now();
-	// Checked just now, so no background update starts.
-	let index = serde_json::json!({
-		"etag": null,
-		"checked": now,
-		"releases": [{ "version": "1.2.3", "published": now - Duration::from_secs(3600) }],
-	});
-	fs::write(root.join("index.json"), index.to_string()).unwrap();
-	let install = |age: Option<&str>, args: &[&str]| {
-		let mut command = Command::new(env!("CARGO_BIN_EXE_crabx"));
-		command
-			.arg("install")
-			.args(args)
-			.env("HOME", temp)
-			.env("XDG_CACHE_HOME", cache(temp))
-			.env("XDG_STATE_HOME", temp.join("state"))
-			.env("CRABX_INSTALL_DIR", temp.join("bin"))
-			.env("PATH", "")
-			.env("HTTPS_PROXY", "http://127.0.0.1:1")
-			.env_remove("CRABX_REFRESH")
-			.env_remove("CRABX_MINIMUM_RELEASE_AGE");
-		if let Some(age) = age {
-			command.env("CRABX_MINIMUM_RELEASE_AGE", age);
-		}
-		let output = command.output().unwrap();
-		assert!(output.status.success(), "{}", stderr(&output));
-		stderr(&output)
-	};
-	let note = "the launcher keeps no environment variables";
-	let output = install(Some("0s"), &["fixture"]);
-	assert!(
-		output.contains(&format!(
-			"CRABX_MINIMUM_RELEASE_AGE=0s chose fixture@1.2.3, which is younger than the default 1d; {note}"
-		)),
-		"{output}"
-	);
-	assert!(
-		output.contains("repeat this install with fixture@1.2.3 as the crate, or add --minimum-release-age 0s."),
-		"{output}"
-	);
-	// The flag is recorded, and a pin ignores the delay.
-	assert!(!install(None, &["--minimum-release-age", "0s", "fixture"]).contains(note));
-	assert!(!install(Some("0s"), &["fixture@1.2.3"]).contains(note));
-	// A release past the default delay runs either way.
-	let index = serde_json::json!({
-		"etag": null,
-		"checked": now,
-		"releases": [{ "version": "1.2.3", "published": now - Duration::from_secs(3 * 24 * 3600) }],
-	});
-	fs::write(root.join("index.json"), index.to_string()).unwrap();
-	assert!(!install(Some("1h"), &["fixture"]).contains(note));
 }

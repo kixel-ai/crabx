@@ -1,4 +1,4 @@
-use crate::{cache, cli, index, install, network};
+use crate::{cache, cli, install, network};
 use anyhow::{Context, Result, bail, ensure};
 use binstalk_bins as bins;
 use clap::{CommandFactory, FromArgMatches, Parser};
@@ -141,34 +141,14 @@ fn install_only_self(dir: &Path) -> Result<()> {
 
 /// Put a launcher in `dir` that runs `krate`, parsed as `spec`, with crabx's `options`.
 fn install_crate(dir: &Path, parsed: &cli::Args, options: &[String], krate: &str, spec: &cli::Spec) -> Result<()> {
-	// With --bin the launcher's name is known now, so a conflict fails before a long --build. Checked
-	// under the lock, so a concurrent relink can't pair a new link with its old digest; released
-	// before resolving.
-	if let Some(bin) = &parsed.bin {
-		let name = launcher_name(bin)?;
-		let path = dir.join(format!("{name}{EXE}"));
-		Launcher::lock().and_then(|_lock| check(dir, &name, &path, &spec.name, bin))?;
-	}
 	// A typo, a crate with no usable release, or an ambiguous binary fails now, not on the first run.
 	let age = parsed.minimum_release_age()?;
 	parsed.no_build()?;
 	let cache = cache::Cache::new(spec, parsed.mode())?;
-	// Whether CRABX_MINIMUM_RELEASE_AGE, which the launcher won't keep, allowed a release younger than
-	// the default, as the index that chose it records.
-	let mut young = false;
 	let record = match &spec.version {
 		Some(version) => network::runtime()?.block_on(install::resolve(&cache, &spec.name, version, parsed))?,
 		None => {
-			let now = std::time::SystemTime::now();
-			let run = network::unpinned(&cache, &spec.name, parsed, age, now)?;
-			// Read before the refresh starts, which can rewrite the index.
-			if let Ok(record) = &run.record
-				&& parsed.minimum_release_age.is_none()
-				&& age != index::MinimumAge::DEFAULT
-				&& let Some(index) = index::Index::load(&cache)?
-			{
-				young = index.younger(&record.version, index::MinimumAge::DEFAULT, now);
-			}
+			let run = network::unpinned(&cache, &spec.name, parsed, age, std::time::SystemTime::now())?;
 			// As an unpinned run does, so a stale cached index recovers instead of failing every install.
 			if run.refresh
 				&& let Err(error) = network::spawn_refresh(spec, parsed, age)
@@ -215,15 +195,6 @@ fn install_crate(dir: &Path, parsed: &cli::Args, options: &[String], krate: &str
 		eprintln!(
 			"crabx install: installed {}, which runs {bin} from {krate} through crabx",
 			launcher.path.display()
-		);
-	}
-	if young {
-		let (name, version, default) = (&spec.name, &record.version, index::MinimumAge::DEFAULT);
-		// In words, not a command to paste, since no one quoting suits every shell.
-		eprintln!(
-			"crabx install: CRABX_MINIMUM_RELEASE_AGE={age} chose {name}@{version}, which is younger than the default \
-			 {default}; the launcher keeps no environment variables, so a run without it skips releases that young. To \
-			 keep it, repeat this install with {name}@{version} as the crate, or add --minimum-release-age {age}."
 		);
 	}
 	Ok(())
@@ -362,32 +333,6 @@ fn check(dir: &Path, name: &str, path: &Path, krate: &str, bin: &str) -> Result<
 	Ok(())
 }
 
-/// The cached release a run of `spec` with `args` executes: the pinned one, else the newest the
-/// cached index allows at the delay, as `network::unpinned` chooses, and either way one the
-/// attestation policy admits.
-fn ran(cache: &cache::Cache, spec: &cli::Spec, args: &cli::Args) -> Result<Option<cache::Record>> {
-	let eligible = |record: &cache::Record| install::usable(cache, record, args);
-	if let Some(version) = &spec.version {
-		return Ok(match cache.load(version) {
-			Ok(Some(record)) if eligible(&record)? => Some(record),
-			_ => None,
-		});
-	}
-	let Some(index) = index::Index::load(cache)? else {
-		return Ok(None);
-	};
-	let age = args.minimum_release_age()?;
-	let mut installed = cache.installed()?;
-	// An older attested release beats a newer one the ratchet refuses, as in a run.
-	while let Some(version) = index.choose(&installed, age, std::time::SystemTime::now())?.installed {
-		match cache.load(&version) {
-			Ok(Some(record)) if eligible(&record)? => return Ok(Some(record)),
-			_ => installed.remove(&version),
-		};
-	}
-	Ok(None)
-}
-
 /// Whether two names are one crate, as crates.io sees them: case and `-` against `_` don't matter.
 fn same_crate(a: &str, b: &str) -> bool {
 	let normal = |name: &str| name.to_ascii_lowercase().replace('_', "-");
@@ -397,7 +342,7 @@ fn same_crate(a: &str, b: &str) -> bool {
 /// What a recorded launcher runs.
 struct Runs {
 	krate: String,
-	/// The binary, or None when the record names none and no cached release says which it ran.
+	/// The binary, or None when the record names none.
 	bin: Option<String>,
 }
 
@@ -499,8 +444,7 @@ impl Launcher {
 		found(&self.path, Some(self))
 	}
 
-	/// The crate and binary this launcher runs, as a run of it resolves them. A launcher an earlier
-	/// crabx recorded may name no binary, so then the release it runs, if cached, decides.
+	/// The crate and binary this launcher runs.
 	fn runs(&self, name: &str) -> Result<Runs> {
 		let record = Self::record(name)?;
 		let args = cli::Args::try_parse_from(std::iter::once("crabx").chain(self.args.iter().map(String::as_str)))
@@ -522,19 +466,10 @@ impl Launcher {
 					record.display()
 				)
 			})?;
-		let bin = match &args.bin {
-			Some(bin) => Some(bin.clone()),
-			None => {
-				let cache = cache::Cache::new(&spec, args.mode())?;
-				// The release a run executes, else nothing says what it ran. An unusable cache entry
-				// counts as nothing too.
-				ran(&cache, &spec, &args)?.and_then(|record| {
-					let bin = record.binary(None, &spec.name).ok()?;
-					bin.strip_suffix(EXE).map(str::to_owned)
-				})
-			}
-		};
-		Ok(Runs { krate: spec.name, bin })
+		Ok(Runs {
+			krate: spec.name,
+			bin: args.bin,
+		})
 	}
 
 	/// The lock every install holds while it changes launchers and their records.

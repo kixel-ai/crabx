@@ -281,7 +281,7 @@ pub enum Policy {
 pub fn policy(args: &Args) -> Result<Policy> {
 	Ok(if args.require_attestation {
 		Policy::RequireAttestation
-	} else if args.no_build()?.is_some() {
+	} else if args.no_build()? {
 		Policy::NoBuild
 	} else {
 		Policy::Default
@@ -315,7 +315,7 @@ fn refresh_command(spec: &Spec, args: &Args, age: MinimumAge, caller: &cargo::Ca
 		command.arg("--require-attestation");
 	}
 	// Carried as the flag, whether the flag or CRABX_NO_BUILD set it.
-	if args.no_build()?.is_some() {
+	if args.no_build()? {
 		command.arg("--no-build");
 	}
 	command.arg(&spec.name);
