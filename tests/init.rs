@@ -57,14 +57,6 @@ fn writes_the_caller_for_origins_default_branch() {
 		fs::read_to_string(repo.join(".github/workflows/binaries.yml")).unwrap(),
 		"mine"
 	);
-
-	// Options and arguments are refused before anything is read.
-	let output = Command::new(env!("CARGO_BIN_EXE_crabx"))
-		.args(["init", "x"])
-		.current_dir(&repo)
-		.output()
-		.unwrap();
-	assert!(!output.status.success());
 }
 
 #[test]

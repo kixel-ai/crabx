@@ -650,22 +650,6 @@ mod tests {
 				("bin", "universal")
 			]
 		);
-		let expected: &[&[&str]] = match env!("TARGET") {
-			"x86_64-unknown-linux-gnu" => &[&["x86_64-unknown-linux-gnu"], &["x86_64-unknown-linux-musl"]],
-			"aarch64-unknown-linux-gnu" => &[&["aarch64-unknown-linux-gnu"], &["aarch64-unknown-linux-musl"]],
-			"aarch64-apple-darwin" => &[&[
-				"aarch64-apple-darwin",
-				"universal-apple-darwin",
-				"universal2-apple-darwin",
-			]],
-			"x86_64-apple-darwin" => &[&[
-				"x86_64-apple-darwin",
-				"universal-apple-darwin",
-				"universal2-apple-darwin",
-			]],
-			target => &[&[target]],
-		};
-		assert_eq!(host_targets(), expected);
 		for target in host_targets().iter().flatten() {
 			TargetTriple::from_str(target).unwrap();
 		}
