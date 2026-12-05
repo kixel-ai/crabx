@@ -324,7 +324,8 @@ fn check(dir: &Path, name: &str, path: &Path, krate: &str, bin: &str) -> Result<
 	if let Some(recorded) = recorded.filter(|_| found == Found::Launcher) {
 		let runs = recorded.runs(name)?;
 		ensure!(
-			same_crate(&runs.krate, krate) && runs.bin.as_deref() == Some(bin),
+			// A record crabx 0.2 wrote names no binary, but its file name was the binary's.
+			same_crate(&runs.krate, krate) && runs.bin.as_deref().is_none_or(|runs| runs == bin),
 			"{} already runs {}; delete it to install {bin} from {krate} there",
 			recorded.path.display(),
 			runs.describe()
