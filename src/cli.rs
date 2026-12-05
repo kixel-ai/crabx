@@ -59,37 +59,14 @@ impl Args {
 			Err(_) => bail!("CRABX_MINIMUM_RELEASE_AGE is not UTF-8"),
 		}
 	}
-}
 
-/// What refuses compiling a release that has no usable prebuilt binary.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum NoBuild {
-	Flag,
-	Env,
-}
-
-impl NoBuild {
-	pub fn name(self) -> &'static str {
-		match self {
-			Self::Flag => "--no-build",
-			Self::Env => "CRABX_NO_BUILD",
-		}
-	}
-}
-
-/// How to compile a release that --no-build refused. One text for both sources, since a refresh's
-/// saved error can reach a run that refuses through the other one, and --build conflicts with both.
-pub const NO_BUILD_RECOVERY: &str =
-	"to compile it, pass --build without --no-build, with CRABX_NO_BUILD unset or set to 0";
-
-impl Args {
-	/// Whether, and why, a release with no usable prebuilt binary fails instead of compiling:
-	/// `CRABX_NO_BUILD`, else the flag.
-	pub fn no_build(&self) -> Result<Option<NoBuild>> {
+	/// Whether a release with no usable prebuilt binary fails instead of compiling: the flag or
+	/// `CRABX_NO_BUILD`.
+	pub fn no_build(&self) -> Result<bool> {
 		self.no_build_from(std::env::var("CRABX_NO_BUILD"))
 	}
 
-	fn no_build_from(&self, env: Result<String, std::env::VarError>) -> Result<Option<NoBuild>> {
+	fn no_build_from(&self, env: Result<String, std::env::VarError>) -> Result<bool> {
 		let set = match env {
 			Ok(value) => match value.as_str() {
 				"1" | "true" => true,
@@ -105,13 +82,7 @@ impl Args {
 			!(set && self.build),
 			"--build compiles, which CRABX_NO_BUILD refuses; unset CRABX_NO_BUILD (or set it to 0) to use --build"
 		);
-		Ok(if set {
-			Some(NoBuild::Env)
-		} else if self.no_build {
-			Some(NoBuild::Flag)
-		} else {
-			None
-		})
+		Ok(set || self.no_build)
 	}
 }
 
@@ -200,18 +171,17 @@ mod tests {
 		let flag = parse(&["--no-build"]).unwrap();
 		let build = parse(&["--build"]).unwrap();
 		let set = |value: &str| Ok(value.to_owned());
-		assert_eq!(flag.no_build_from(set("0")).unwrap(), Some(NoBuild::Flag));
-		assert_eq!(flag.no_build_from(set("1")).unwrap(), Some(NoBuild::Env));
+		assert!(flag.no_build_from(set("0")).unwrap());
 		assert!(flag.no_build_from(set("junk")).is_err());
-		assert_eq!(default.no_build_from(Err(VarError::NotPresent)).unwrap(), None);
+		assert!(!default.no_build_from(Err(VarError::NotPresent)).unwrap());
 		for on in ["1", "true"] {
-			assert_eq!(default.no_build_from(set(on)).unwrap(), Some(NoBuild::Env));
+			assert!(default.no_build_from(set(on)).unwrap());
 			let error = build.no_build_from(set(on)).unwrap_err().to_string();
 			assert!(error.contains("unset CRABX_NO_BUILD"), "{error}");
 		}
 		for off in ["", "0", "false"] {
-			assert_eq!(default.no_build_from(set(off)).unwrap(), None);
-			assert_eq!(build.no_build_from(set(off)).unwrap(), None);
+			assert!(!default.no_build_from(set(off)).unwrap());
+			assert!(!build.no_build_from(set(off)).unwrap());
 		}
 		for malformed in ["yes", "TRUE", " 1", "2"] {
 			assert!(default.no_build_from(set(malformed)).is_err(), "{malformed}");

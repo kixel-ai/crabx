@@ -228,15 +228,6 @@ impl Index {
 		Ok(choice)
 	}
 
-	/// Whether the index records `version` as published less than `age` before `now`.
-	pub fn younger(&self, version: &Version, age: MinimumAge, now: SystemTime) -> bool {
-		self.releases
-			.iter()
-			.find(|release| &release.version == version)
-			.and_then(|release| release.published?.checked_add(age.0))
-			.is_some_and(|eligible| eligible > now)
-	}
-
 	/// The error for a crate none of whose releases `age` allows.
 	pub fn too_young(&self, name: &str, age: MinimumAge) -> anyhow::Error {
 		let Some(newest) = self.releases.first() else {

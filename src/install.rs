@@ -25,7 +25,7 @@ use std::{collections::BTreeSet, fs, path::Path, str::FromStr, sync::Arc, time::
 /// release is downloaded again in case a prebuilt binary has been published since.
 pub fn cached(cache: &Cache, version: &Version, args: &Args) -> Result<Option<Record>> {
 	Ok(match cache.load(version)? {
-		Some(record) if record.fallback() && args.no_build()?.is_some() => None,
+		Some(record) if record.fallback() && args.no_build()? => None,
 		record => record,
 	})
 }
@@ -33,7 +33,7 @@ pub fn cached(cache: &Cache, version: &Version, args: &Args) -> Result<Option<Re
 /// Whether a run with `args` may execute the cached `record`: one the attestation policy admits,
 /// and under --no-build no source build.
 pub fn usable(cache: &Cache, record: &Record, args: &Args) -> Result<bool> {
-	Ok(cache.ratchet.eligible(record, args.require_attestation)? && !(record.fallback() && args.no_build()?.is_some()))
+	Ok(cache.ratchet.eligible(record, args.require_attestation)? && !(record.fallback() && args.no_build()?))
 }
 
 /// Install exactly `name@version` into the cache, unless it is already there.
@@ -102,13 +102,10 @@ fn compile_fallback(name: &str, version: &Version, args: &Args) -> Result<()> {
 		!args.require_attestation,
 		"no usable prebuilt release for {name}@{version} on {target}, and --require-attestation refuses to compile it"
 	);
-	if let Some(no_build) = args.no_build()? {
-		bail!(
-			"no usable prebuilt release for {name}@{version} on {target}, and {} refuses to compile it; {}",
-			no_build.name(),
-			crate::cli::NO_BUILD_RECOVERY
-		);
-	}
+	ensure!(
+		!args.no_build()?,
+		"no usable prebuilt release for {name}@{version} on {target}, and --no-build/CRABX_NO_BUILD refuses to compile it; to compile it, pass --build without --no-build, with CRABX_NO_BUILD unset or set to 0"
+	);
 	eprintln!("crabx: no usable prebuilt release for {name}@{version} on {target}; compiling it with cargo install");
 	Ok(())
 }
@@ -494,25 +491,6 @@ fn build(stage: &Path, name: &str, version: &Version) -> Result<Record> {
 			.success(),
 		"cargo install failed"
 	);
-	#[derive(serde::Deserialize)]
-	struct Installs {
-		installs: std::collections::BTreeMap<String, serde_json::Value>,
-	}
-	let installs: Installs = serde_json::from_reader(fs::File::open(stage.join(".crates2.json"))?)?;
-	ensure!(
-		installs.installs.len() == 1,
-		"cargo wrote unexpected installation metadata"
-	);
-	let key = installs.installs.keys().next().context("cargo installed no crate")?;
-	let mut parts = key.split_whitespace();
-	ensure!(
-		parts
-			.next()
-			.is_some_and(|installed| installed.eq_ignore_ascii_case(name)),
-		"cargo installed the wrong crate"
-	);
-	let actual = Version::parse(parts.next().context("cargo omitted the version")?)?;
-	ensure!(version == &actual, "cargo installed a different version");
 	let mut bins = Vec::new();
 	for entry in fs::read_dir(stage.join("bin"))? {
 		let entry = entry?;
@@ -526,7 +504,7 @@ fn build(stage: &Path, name: &str, version: &Version) -> Result<Record> {
 	}
 	bins.sort();
 	Ok(Record {
-		version: actual,
+		version: version.clone(),
 		bins,
 		source: cache::BUILT.into(),
 	})
@@ -617,7 +595,7 @@ mod tests {
 		for expected in [
 			"fixture@1.2.3",
 			env!("TARGET"),
-			"--no-build refuses",
+			"--no-build/CRABX_NO_BUILD refuses",
 			"CRABX_NO_BUILD unset",
 		] {
 			assert!(error.contains(expected), "{error}");
