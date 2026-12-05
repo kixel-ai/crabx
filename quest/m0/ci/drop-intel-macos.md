@@ -10,8 +10,7 @@ From the next crabx release and the next pipeline tag, nothing builds, tests, or
 - crabx's release artifacts: the `crabx-x86_64-apple-darwin` archive and the
   `@kixel/crabx-darwin-x64` npm package (`release.py`'s `NPM_TARGETS`, `npm/crabx.js`'s
   platform map, the launcher's `optionalDependencies`).
-- The pipeline's builds for consumers: `pipeline/pipeline.py`'s `TARGETS`, and the per-target
-  download step in `.github/actions/crabx-archives/action.yml`.
+- The pipeline's builds for consumers: `pipeline/pipeline.py`'s `TARGETS`.
 
 On an Intel Mac, each installer (`install.sh`, `npx @kixel/crabx install`, and the npm
 launcher) fails loudly and names `cargo install crabx`, rather than installing another

@@ -147,7 +147,7 @@ Options go before the crate, or for `crabx install`, after `install` and before 
 | `--minimum-release-age DURATION`, `CRABX_MINIMUM_RELEASE_AGE` | Skip an unpinned crate's releases younger than this (default `24h`, `0` for none). |
 | `GH_TOKEN`, `GITHUB_TOKEN` | Raise GitHub's API rate limit for release discovery and attestations; crabx sends them only to `api.github.com`, but the program it runs inherits them. |
 | `CRABX_INSTALL_DIR` | Where `crabx install`, `install.sh`, and `install.ps1` put crabx and launchers (default `~/.local/bin`). |
-| `CRABX_VERSION` | The crabx version `install.sh` and `install.ps1` install (default: the newest stable one). |
+| `CRABX_VERSION` | The crabx version `install.sh` and `install.ps1` install, 0.2.0 or later (default: the newest stable one). |
 | `CRABX_INSTALL` | Space-separated crates `install.sh` and `install.ps1` install after crabx. |
 
 ## Trust and verification
