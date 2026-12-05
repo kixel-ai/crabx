@@ -69,8 +69,7 @@ impl fmt::Display for MinimumAge {
 }
 
 /// The stable, non-yanked releases crabx last read from a crate's sparse-index file.
-// It lives in its own file because 0.1's refresh state rejects unknown fields, and its
-// validator stands only for the releases stored beside it.
+// Its validator stands only for the releases stored beside it.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Index {
@@ -226,15 +225,6 @@ impl Index {
 			}
 		}
 		Ok(choice)
-	}
-
-	/// Whether the index records `version` as published less than `age` before `now`.
-	pub fn younger(&self, version: &Version, age: MinimumAge, now: SystemTime) -> bool {
-		self.releases
-			.iter()
-			.find(|release| &release.version == version)
-			.and_then(|release| release.published?.checked_add(age.0))
-			.is_some_and(|eligible| eligible > now)
 	}
 
 	/// The error for a crate none of whose releases `age` allows.

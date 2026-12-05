@@ -24,9 +24,6 @@ pub(super) async fn get_gh_release_artifacts(
 	client: &GhApiClient,
 	release: &GhRelease,
 ) -> Result<Option<ReleaseArtifacts>, FetchError> {
-	if !crate::network::github_token_accepted().await {
-		return Err(FetchError::RejectedToken);
-	}
 	match client.get_release_artifacts(release).await {
 		Ok(artifacts) => Ok(artifacts),
 		Err(GhApiError::NotFound) => Ok(None),

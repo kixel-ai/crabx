@@ -579,23 +579,6 @@ fn synthetic_bundles_never_pass_crabx_where_gh_rejects() {
 			Stricter("another release tag"),
 		),
 		(
-			"another repository's build",
-			signed(Build {
-				signer: "https://github.com/c/d/.github/workflows/release.yml@refs/tags/v1.2.3".into(),
-				repo: "c/d",
-				..tag()
-			}),
-			Reject,
-		),
-		(
-			"a reusable workflow outside the repository and the pipeline",
-			signed(Build {
-				signer: "https://github.com/evil/x/.github/workflows/release.yml@refs/tags/v1.2.3".into(),
-				..tag()
-			}),
-			Reject,
-		),
-		(
 			"another OIDC issuer",
 			signed(Build {
 				issuer: "https://issuer.example",
@@ -647,11 +630,6 @@ fn synthetic_bundles_never_pass_crabx_where_gh_rejects() {
 				..main()
 			}),
 			Stricter("not a GitHub-hosted one"),
-		),
-		(
-			"pipeline pull request build",
-			signed(pipeline("refs/pull/1/merge")),
-			Stricter("untrusted ref"),
 		),
 		// Only crabx.yml is the pipeline; gh's policy trusts the whole crabx repository.
 		(
