@@ -106,8 +106,8 @@ Guidance:
   rerun. A failed check blocks only the new version: `binaries` runs on `!failure()` today,
   which a failed check would trip. Have it need `plan` directly and run only when `plan`
   succeeded and `crate` succeeded or was skipped. `crate` is skipped, not failed, after a
-  failed `plan`, so checking `crate` alone would backfill after `plan` refused, such as on a
-  the pin check above. Before this lands, check that every published version is complete (0.3.1's
+  failed `plan`, so checking `crate` alone would backfill after `plan` refused, such as when
+  the pin check above fails. Before this lands, check that every published version is complete (0.3.1's
   [release run](https://github.com/kixel-ai/crabx/actions/runs/46506649771) passed), so no
   backfill ever finishes a version that was cut before this gate.
 - Branch validation never publishes. `binaries` holds `contents: write` with no environment, so
