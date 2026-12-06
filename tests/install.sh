@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install crabx from npm, then run `crabx install crabx` and `crabx install CRATE` from npm's crabx, as
 # `npx @kixel/crabx@latest install crabx` does, and run crabx and the crate by name from a new shell that lacks
-# npm's directories. e2e.yml runs it on the packages release.py packs from a commit's build, and
+# npm's directories. release-checks.yml runs it on the packages release.py packs from a commit's build, and
 # release.yml on the published version.
 #   tests/install.sh CRATE@VERSION NPM-INSTALL-ARGUMENT...
 # It installs into a new CRABX_INSTALL_DIR, which on Windows crabx adds to the user's Path.

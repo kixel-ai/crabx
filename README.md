@@ -308,16 +308,17 @@ already has the file even if it is correct), and no server or credential is invo
 ## Development and releases
 
 Develop in the Nix dev shell with `just ci`, and `just run <crate> [args]`.
-`.github/workflows/e2e.yml` runs each night: it builds this commit's crabx as a release does and runs it with
+`.github/workflows/release-checks.yml` holds the release checks, which every release passes on the commit it
+publishes and `.github/workflows/e2e.yml` runs each night: they build the commit's crabx as a release does and run it with
 `tests/e2e.sh` against the live crates.io and GitHub on every target but musl (whose crabx compiles every
 crate), then offline from its cache, and runs
 `cargo nextest run` on macOS and Windows and `install.ps1` on Windows. It packs the build's npm packages and, with
 `tests/install.sh`, runs `crabx install` from them and a crate's launcher from a new shell on Linux, macOS, and
-Windows. It also runs both installers with a named crate, and both documented install lines from crabx.kixel.me. It also checks the locked
-dependency tree against new RustSec advisories with cargo-deny.
+Windows. They also run both installers with a named crate, and check the locked dependency tree against new RustSec
+advisories with cargo-deny. The nightly run also runs both documented install lines from crabx.kixel.me.
 
 A release is a PR that bumps `version` in `Cargo.toml`. Once it lands, `.github/workflows/release.yml`
-builds the commit on every target, publishes it to crates.io, runs [the pipeline](pipeline/README.md)
+runs the release checks on that commit, publishes it to crates.io once they pass, runs [the pipeline](pipeline/README.md)
 to attach attested binaries to the `crabx-vX.Y.Z` release, and publishes the newest stable version's
 binaries to npm as `@kixel/crabx` and one `@kixel/crabx-<platform>` package per glibc, macOS, and Windows target, each verified against its
 attestation first, then runs `tests/install.sh` on npm's version on every OS. Every step skips what is

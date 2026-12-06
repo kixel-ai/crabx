@@ -531,7 +531,11 @@ class Pipeline(unittest.TestCase):
         root = Path(__file__).parents[1]
         build = (root / ".github/workflows/crabx-build.yml").read_text()
         # The upload's name and path, and the job name the publish job finds, follow artifact() and asset().
-        self.assertIn("name: ${{ inputs.upload && 'crabx' || 'check' }}-${{ matrix.name }}@${{ matrix.version }}@${{ matrix.target }}\n    strategy", build)
+        self.assertIn("name: ${{ inputs.upload && inputs.prefix || 'check' }}-${{ matrix.name }}@${{ matrix.version }}@${{ matrix.target }}\n    strategy", build)
+        self.assertIn("name: ${{ inputs.prefix }}-${{ matrix.name }}@${{ matrix.version }}@${{ matrix.target }}\n", build)
+        # The pipeline's own build keeps the default prefix, which artifact() names.
+        self.assertRegex(build, r"\n      prefix:\n(        .*\n)*        default: crabx\n")
+        self.assertNotIn("prefix:", (root / ".github/workflows/crabx.yml").read_text())
         self.assertIn("path: |\n            archives/${{ matrix.name }}-${{ matrix.target }}-v${{ matrix.version }}.tgz\n            archives/${{ matrix.name }}-${{ matrix.target }}-v${{ matrix.version }}.skip.json\n", build)
         # The dry run tells a skipped build from a built one by this step's conclusion.
         self.assertIn(f"- name: {p.SKIPPED_STEP}\n        if: steps.build.outputs.skipped == 'true'", build)

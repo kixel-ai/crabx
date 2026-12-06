@@ -1,9 +1,14 @@
 name: Release
 
-# Publishes crabx when main carries a version crates.io lacks: crates.io first, then the
-# crabx pipeline attaches attested binaries to its release, then npm. Every step skips
-# what is already published, so the next push, schedule, or dispatch finishes what a
-# failed run left. Tags made with GITHUB_TOKEN start no workflow, hence no tag trigger.
+# Publishes crabx when main carries a version crates.io lacks: once release-checks.yml passes on
+# this commit, crates.io first, then the crabx pipeline attaches attested binaries to its
+# release, then npm. plan, checks, package, and crate check out this run's own commit, so the
+# checked commit is the one crates.io publishes; binaries builds each version at its published
+# commit, and npm ships the published version's files from that commit too. Every step skips what is already published, so the next push,
+# schedule, or dispatch finishes what a failed run left; that version's checks passed before
+# crates.io held it, so finishing it needs none. Tags made with GITHUB_TOKEN start no workflow,
+# hence no tag trigger. A run on another branch checks and publishes nothing: crate and npm
+# deploy only from main, and binaries runs only there.
 on:
   push:
     branches: [main]
@@ -30,13 +35,13 @@ jobs:
       - id: plan
         run: python3 release.py crate
 
-  # The pipeline's dry run of this commit on every target, as consumers gate their own
-  # releases, so crates.io never holds a version whose binaries fail to build: a published
+  # The release checks on this commit, including the pipeline's build of it on every target,
+  # so crates.io never holds a version whose binaries fail to build or run: a published
   # version can't be rebuilt.
-  check:
+  checks:
     needs: plan
     if: needs.plan.outputs.publish == 'true'
-    uses: ./.github/workflows/crabx-dry-run.yml
+    uses: ./.github/workflows/release-checks.yml
 
   # Packaging runs build scripts, so it runs here, without the publishing job's OIDC
   # credentials, which every step of that job can request.
@@ -51,7 +56,7 @@ jobs:
       - run: cargo package --locked
 
   crate:
-    needs: [plan, check, package]
+    needs: [plan, checks, package]
     if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     # crates.io trusts this workflow only in this environment, which only main may deploy to.
@@ -71,10 +76,12 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: cargo publish --locked --no-verify
 
-  # Also runs when no version was new, to backfill archives a failed run left.
+  # Also runs when no version was new, or its checks failed, to backfill archives a failed run
+  # left, but never after plan refused or crates.io refused the new version. It writes releases
+  # with no environment to hold it to main, hence the ref check.
   binaries:
-    needs: crate
-    if: ${{ !cancelled() && !failure() }}
+    needs: [plan, crate]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && (needs.crate.result == 'success' || needs.crate.result == 'skipped') }}
     permissions:
       contents: write
       id-token: write
