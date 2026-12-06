@@ -82,7 +82,7 @@ Guidance:
   the zero-delay path so the test doesn't sleep). Then dispatch `e2e.yml` on the branch.
 
 Agent, 2026-12-01: this is m0 because the same `e2e.yml` jobs become crabx's
-[release checks](/quest/m0/ci/release-checks.md), so a transient 502 there would block a
+release checks (`release-checks.yml`), so a transient 502 there would block a
 release (rejected: m1). It sits in the m0 `ci` epic with the release-model quests.
 
 ## Related

@@ -51,6 +51,32 @@ def archives(directory, version):
         archive(directory / f"crabx-{target}-v{version}.tgz", members)
 
 
+CHECKOUT = r.Source.checkout()
+# The repository and commit release-checks.yml's plan runs with.
+PLAN_ENV = {"GITHUB_SHA": "c" * 40, "GITHUB_REPOSITORY": r.REPO}
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def repository(temp, files):
+    """A Git repository at temp holding files in one commit, its own origin, as release.py's checkout fetches from GitHub."""
+    temp.mkdir(parents=True, exist_ok=True)
+    git(temp, "init", "--quiet", "--initial-branch=main")
+    git(temp, "remote", "add", "origin", str(temp))
+    return commit(temp, files)
+
+
+def commit(temp, files):
+    for name, data in files.items():
+        (temp / name).parent.mkdir(parents=True, exist_ok=True)
+        (temp / name).write_bytes(data if isinstance(data, bytes) else data.encode())
+    git(temp, "add", "--all")
+    git(temp, "commit", "--quiet", "--allow-empty", "-m", "commit")
+    return git(temp, "rev-parse", "HEAD")
+
+
 class Plan(unittest.TestCase):
     def test_newest_stable_skips_yanked_and_prereleases(self):
         versions = {"0.9.0": False, "0.10.0": False, "0.11.0": True, "1.0.0-rc.1": False, "0.10.1+build-5": False}
@@ -66,23 +92,43 @@ class Plan(unittest.TestCase):
         with patch.object(r, "fetch", return_value=None), self.assertRaisesRegex(SystemExit, "by hand"):
             r.published()
 
-    def run_crate(self, versions):
+    def run_crate(self, versions, changed=()):
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp) / "out"
             env = {"GITHUB_OUTPUT": str(out), "GITHUB_SHA": "c" * 40}
-            with patch.dict(os.environ, env), patch.object(r, "fetch", return_value=index(*versions)):
+            unpinned = patch.object(r, "unpinned", return_value=("p" * 40, list(changed)))
+            with patch.dict(os.environ, env), patch.object(r, "fetch", return_value=index(*versions)), unpinned as check:
                 r.crate()
-            return dict(line.split("=", 1) for line in out.read_text().splitlines())
+            return dict(line.split("=", 1) for line in out.read_text().splitlines()), check.called
 
     def test_crate_skips_a_published_version_even_yanked(self):
         version = r.checkout_version()
-        self.assertEqual(self.run_crate([(version, True)]), {"publish": "false"})
+        # A published version needs no pin check, so a backfill still runs while the pin lags.
+        self.assertEqual(self.run_crate([(version, True)], ["pipeline/pipeline.py"]), ({"publish": "false"}, False))
 
     def test_crate_publishes_a_new_version(self):
-        self.assertEqual(self.run_crate([("0.0.1", False)]), {"publish": "true"})
+        self.assertEqual(self.run_crate([("0.0.1", False)]), ({"publish": "true"}, True))
+
+    def test_crate_refuses_a_new_version_the_pinned_pipeline_would_build_differently(self):
+        with self.assertRaisesRegex(SystemExit, "pipeline/pipeline.py differ from the pinned pipeline p{40}.*bump the pin"):
+            self.run_crate([("0.0.1", False)], ["pipeline/pipeline.py"])
+
+    def test_unpinned_names_the_pipeline_files_changed_since_the_pin(self):
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            files = {path.rstrip("/") + ("/action.yml" if path.endswith("/") else ""): "v1" for path in r.PIPELINE_FILES}
+            pin = repository(temp, {**files, "src/main.rs": "v1", "pipeline/test_pipeline.py": "v1", "pipeline/README.md": "v1"})
+            workflow = temp / ".github/workflows/release.yml"
+            commit(temp, {workflow.relative_to(temp).as_posix(): f"jobs:\n  binaries:\n    uses: kixel-ai/crabx/.github/workflows/crabx.yml@{pin} # pipeline-v9.9.9\n"})
+            with patch.object(r, "HERE", temp), patch.object(r, "WORKFLOW", workflow):
+                # Neither the crate, the pipeline's tests, nor the README naming the pin build anything.
+                commit(temp, {"src/main.rs": "v2", "pipeline/test_pipeline.py": "v2", "pipeline/README.md": "v2"})
+                self.assertEqual(r.unpinned(), (pin, []))
+                commit(temp, {"pipeline/pipeline.py": "v2", ".github/actions/crabx-archives/action.yml": "v2"})
+                self.assertEqual(r.unpinned(), (pin, [".github/actions/crabx-archives/action.yml", "pipeline/pipeline.py"]))
 
     def test_nightly_builds_every_target(self):
-        with patch.dict(os.environ, {"GITHUB_SHA": "c" * 40}):
+        with patch.dict(os.environ, PLAN_ENV):
             builds = r.builds(r.checkout_version())["include"]
         self.assertEqual({b["target"] for b in builds}, {t for t, _ in r.pipeline.TARGETS})
         self.assertLess(set(r.NPM_TARGETS), {b["target"] for b in builds})
@@ -91,14 +137,23 @@ class Plan(unittest.TestCase):
         reads = set(re.findall(r"\bmatrix\.([a-z_]+)", (HERE / ".github/workflows/crabx-build.yml").read_text()))
         self.assertTrue(all(reads <= b.keys() for b in builds), reads)
 
+    def test_nightly_plans_only_what_the_pipeline_discovers(self):
+        # A manifest the pipeline won't find once published, or a second crate, fails the plan.
+        item = {"name": "crabx", "version": r.checkout_version(), "sha": "c" * 40, "path": "."}
+        for found in ([], [{**item, "version": "0.0.1"}], [item, {**item, "name": "other"}]):
+            with patch.dict(os.environ, PLAN_ENV), patch.object(r.pipeline, "unpublished", return_value=found), self.assertRaisesRegex(SystemExit, "repository"):
+                r.builds(item["version"])
+        with patch.dict(os.environ, {**PLAN_ENV, "GITHUB_REPOSITORY": "someone/else"}), self.assertRaisesRegex(ValueError, "no tracked binary crate"):
+            r.builds(item["version"])
+
     def test_nightly_builds_this_checkout_whatever_crates_io_holds(self):
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp) / "out"
-            with patch.dict(os.environ, {"GITHUB_OUTPUT": str(out), "GITHUB_SHA": "c" * 40}), patch.object(r, "fetch", side_effect=AssertionError("queried crates.io")):
+            with patch.dict(os.environ, {**PLAN_ENV, "GITHUB_OUTPUT": str(out)}), patch.object(r, "fetch", side_effect=AssertionError("queried crates.io")):
                 r.nightly()
                 expected = r.builds(r.checkout_version())
             result = dict(line.split("=", 1) for line in out.read_text().splitlines())
-        # e2e.yml reads these outputs: the version names the archive each e2e leg downloads.
+        # release-checks.yml reads these outputs: the version names the archive each e2e leg downloads.
         self.assertEqual(result["version"], r.checkout_version())
         self.assertEqual(json.loads(result["builds"]), expected)
         # Every e2e leg runs a build that crabx runs prebuilt binaries on.
@@ -115,8 +170,10 @@ class Plan(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp) / "out"
-            with patch.dict(os.environ, {"GITHUB_OUTPUT": str(out)}), patch.object(r, "fetch", side_effect=fetch):
+            with patch.dict(os.environ, {"GITHUB_OUTPUT": str(out)}), patch.object(r, "fetch", side_effect=fetch), patch.object(r.Source, "tagged", return_value=CHECKOUT) as tagged:
                 r.npm_plan()
+            # The packages come from 0.3.1's own commit.
+            tagged.assert_called_once_with("0.3.1")
             return out.read_text()
 
     def test_npm_plan_publishes_until_npm_install_resolves_every_package(self):
@@ -127,7 +184,7 @@ class Plan(unittest.TestCase):
     def test_missing_looks_up_the_version_npm_stores(self):
         # npm drops build metadata on publish, so 0.2.0+build-5 is stored as 0.2.0.
         with patch.object(r, "fetch", side_effect=lambda url: b"{}" if url.endswith("/0.2.0") else None):
-            self.assertEqual(r.missing("0.2.0+build-5"), [])
+            self.assertEqual(r.missing("0.2.0+build-5", CHECKOUT), [])
 
 
 class Clock:
@@ -161,13 +218,13 @@ class WaitServed(unittest.TestCase):
             return json.dumps({"name": name, "versions": versions}).encode()
 
         with patch.object(r, "time", clock), patch.object(r, "fetch", side_effect=fetch):
-            r.wait_served("0.2.0+build-5")
+            r.wait_served("0.2.0+build-5", CHECKOUT)
         return clock.now, polls
 
     def test_returns_at_once_when_npm_serves_every_package(self):
         now, polls = self.wait({})
         self.assertEqual(now, 0)
-        self.assertEqual(sorted(set(polls)), sorted(r.package_names()))
+        self.assertEqual(sorted(set(polls)), sorted(r.package_names(CHECKOUT)))
 
     def test_waits_until_every_package_is_served(self):
         self.assertEqual(self.wait({"@kixel/crabx": 25, "@kixel/crabx-win32-arm64": 5})[0], 30)
@@ -179,7 +236,7 @@ class WaitServed(unittest.TestCase):
 
     def test_an_absent_package_is_unserved(self):
         with patch.object(r, "fetch", return_value=None):
-            self.assertEqual(r.unserved("0.2.0"), r.package_names())
+            self.assertEqual(r.unserved("0.2.0", CHECKOUT), r.package_names(CHECKOUT))
 
 
 class Pack(unittest.TestCase):
@@ -187,10 +244,10 @@ class Pack(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             temp = Path(temp)
             archives(temp / "archives", "1.2.3")
-            r.pack("1.2.3", temp / "archives", temp / "packages")
+            r.pack("1.2.3", temp / "archives", temp / "packages", CHECKOUT)
             main = json.loads((temp / "packages/@kixel/crabx/package.json").read_text())
             self.assertEqual(main["bin"], {"crabx": "crabx.js"})
-            self.assertEqual(main["optionalDependencies"], {r.platform_name(t): "1.2.3" for t in r.NPM_TARGETS})
+            self.assertEqual(main["optionalDependencies"], {r.platform_name(CHECKOUT, t): "1.2.3" for t in r.NPM_TARGETS})
             self.assertEqual((temp / "packages/@kixel/crabx/crabx.js").read_bytes(), LAUNCHER.read_bytes())
             linux = json.loads((temp / "packages/@kixel/crabx-linux-arm64-gnu/package.json").read_text())
             self.assertEqual((linux["os"], linux["cpu"], linux["libc"]), (["linux"], ["arm64"], ["glibc"]))
@@ -223,7 +280,7 @@ class Pack(unittest.TestCase):
     def test_launcher_names_the_packages_release_publishes(self):
         script = f"const l = require({json.dumps(str(LAUNCHER))}); console.log(JSON.stringify(Object.fromEntries(Object.entries(l.TARGETS).map(([k, t]) => [t, l.packageName(...k.split(' '))]))))"
         names = json.loads(subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True).stdout)
-        self.assertEqual(names, {target: r.platform_name(target) for target in r.NPM_TARGETS})
+        self.assertEqual(names, {target: r.platform_name(CHECKOUT, target) for target in r.NPM_TARGETS})
 
     def test_attestation_must_name_this_crate_and_version(self):
         def attested(crate, version):
@@ -247,8 +304,71 @@ class Pack(unittest.TestCase):
             archives(Path(temp), "1.0.0")
             (Path(temp) / "crabx-aarch64-pc-windows-msvc-v1.0.0.tgz").unlink()
             with patch.object(r.subprocess, "run"), patch.object(r, "verify") as verify, self.assertRaisesRegex(ValueError, "has no crabx-aarch64-pc-windows-msvc"):
-                r.download("1.0.0", Path(temp))
+                r.download("1.0.0", Path(temp), CHECKOUT)
         self.assertEqual(verify.call_count, len(r.NPM_TARGETS) - 1)
+
+    def test_this_release_py_reads_its_own_targets(self):
+        self.assertEqual(r.npm_targets((HERE / "release.py").read_text()), r.NPM_TARGETS)
+        with self.assertRaises(ValueError):
+            r.npm_targets("TARGETS = {}\n")
+
+    def test_publish_ships_the_version_source_commit_not_this_checkout(self):
+        # 1.0.0's commit shipped two targets and other files; this checkout ships more since.
+        older = {"x86_64-unknown-linux-gnu": ("linux", "x64"), "aarch64-apple-darwin": ("darwin", "arm64")}
+        code = (HERE / "release.py").read_text()
+        start = code.index("NPM_TARGETS = {")
+        code = code[:start] + f"NPM_TARGETS = {older!r}\n" + code[code.index("\n}\n", start) + 3 :]
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            files = {"LICENSE": "old license", "README.md": "old readme", "npm/crabx.js": "old launcher", "release.py": code}
+            repository(temp / "repo", files)
+            git(temp / "repo", "tag", "crabx-v1.0.0")
+            commit(temp / "repo", {"LICENSE": "new license", "README.md": "new readme", "npm/crabx.js": "new launcher", "release.py": (HERE / "release.py").read_text()})
+            # A fresh clone at main, without the tag, as the npm job's checkout is.
+            git(temp, "clone", "--quiet", "--no-tags", "--single-branch", str(temp / "repo"), "checkout")
+            with patch.object(r, "HERE", temp / "checkout"):
+                source = r.Source.tagged("1.0.0")
+            self.assertEqual(source.targets, older)
+            self.assertEqual(source.files, {"LICENSE": b"old license", "README.md": b"old readme", "npm/crabx.js": b"old launcher"})
+
+            archives(temp / "archives", "1.0.0")
+            published = []
+
+            def run(argv, **kwargs):
+                if argv[0] == "npm":
+                    published.append(Path(argv[2]))
+                    package = json.loads((Path(argv[2]) / "package.json").read_text())
+                    files = sorted(p.relative_to(argv[2]).as_posix() for p in Path(argv[2]).rglob("*") if p.is_file())
+                    published[-1] = (package["name"], package.get("optionalDependencies"), files, (Path(argv[2]) / "LICENSE").read_text())
+                return subprocess.CompletedProcess(argv, 0)
+
+            def download(version, directory, source):
+                shutil.copytree(temp / "archives", directory)
+
+            with patch.object(r.Source, "tagged", return_value=source), patch.object(r, "download", side_effect=download), patch.object(r, "fetch", return_value=None), patch.object(r, "wait_served") as wait, patch.object(r.subprocess, "run", side_effect=run):
+                r.publish("1.0.0")
+        wait.assert_called_once_with("1.0.0", source)
+        self.assertEqual(
+            published,
+            [
+                ("@kixel/crabx-linux-x64-gnu", None, ["LICENSE", r.NOTICES, "bin/crabx", "package.json"], "old license"),
+                ("@kixel/crabx-darwin-arm64", None, ["LICENSE", r.NOTICES, "bin/crabx", "package.json"], "old license"),
+                ("@kixel/crabx", {"@kixel/crabx-linux-x64-gnu": "1.0.0", "@kixel/crabx-darwin-arm64": "1.0.0"}, ["LICENSE", "README.md", "crabx.js", "package.json"], "old license"),
+            ],
+        )
+
+    def test_release_checks_need_every_target_archive(self):
+        version = "1.0.0"
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            for target, _ in r.pipeline.TARGETS:
+                (temp / f"crabx-{target}-v{version}.tgz").write_bytes(b"")
+            r.complete(version, temp)
+            # A build whose target the crate ruled out leaves a skip record in its archive's place.
+            (temp / f"crabx-x86_64-unknown-linux-musl-v{version}.tgz").unlink()
+            (temp / f"crabx-x86_64-unknown-linux-musl-v{version}.skip.json").write_text("{}")
+            with self.assertRaisesRegex(SystemExit, "no crabx 1.0.0 archive for x86_64-unknown-linux-musl"):
+                r.complete(version, temp)
 
 
 class Crate(unittest.TestCase):
@@ -277,7 +397,7 @@ class Launcher(unittest.TestCase):
         shutil.copy(LAUNCHER, self.root / r.LAUNCHER_NAME / "crabx.js")
         arch = {"x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}[os.uname().machine]
         platform = {"linux": "linux", "darwin": "darwin"}[sys.platform]
-        self.package = self.root / r.platform_name(next(t for t, p in r.NPM_TARGETS.items() if p == (platform, arch)))
+        self.package = self.root / r.platform_name(CHECKOUT, next(t for t, p in r.NPM_TARGETS.items() if p == (platform, arch)))
         (self.package / "bin").mkdir(parents=True)
         (self.package / "package.json").write_text("{}")
         # A Node without process.execve, to reach the child-process fallback.
@@ -618,9 +738,12 @@ class PublishedCommands(unittest.TestCase):
         self.assertIn(WINDOWS_INSTALL, text)
 
 
-def jobs():
-    """Each job's lines in release.yml, by name."""
-    text = WORKFLOW.read_text()
+CHECKS = HERE / ".github/workflows/release-checks.yml"
+
+
+def jobs(workflow=WORKFLOW):
+    """Each job's lines in a workflow, release.yml by default, by name."""
+    text = workflow.read_text()
     body = text.split("\njobs:\n", 1)[1]
     return {match[1]: match[0] for match in re.finditer(r"(?ms)^  ([a-z-]+):\n.*?(?=^  [a-z-]+:\n|\Z)", body)}
 
@@ -659,6 +782,48 @@ class Workflow(unittest.TestCase):
         # annotated tag, so the release pins the tag's commit, as every caller does.
         pin = re.search(r"\n    uses: (\S+@[0-9a-f]{40} # pipeline-v\S+)\n", (HERE / "src/binaries.yml").read_text())[1]
         self.assertIn(f"\n    uses: {pin}\n", jobs()["binaries"] + "\n")
+        # The pin release.py compares this commit's pipeline files against, and the README's examples.
+        self.assertEqual(r.PIN.search(WORKFLOW.read_text())[0].strip(), f"uses: {pin}")
+        self.assertIn(f"    uses: {pin}\n", (HERE / "pipeline/README.md").read_text())
+
+    def test_release_checks_gate_every_new_version(self):
+        found = jobs()
+        self.assertIn("    uses: ./.github/workflows/release-checks.yml\n", found["checks"])
+        self.assertIn("    if: needs.plan.outputs.publish == 'true'\n", found["checks"])
+        self.assertIn("    needs: [plan, checks, package]\n", found["crate"])
+        self.assertNotIn("crabx-dry-run", WORKFLOW.read_text())
+        # Every publishing job follows crate, which needs the checks: the pipeline's through binaries,
+        # and npm's through binaries too, so a version whose checks failed never reaches either.
+        self.assertIn("    needs: [plan, crate]\n", found["binaries"])
+        self.assertIn("    needs: binaries\n", found["npm-plan"])
+        self.assertIn("    needs: npm-plan\n", found["npm"])
+
+    def test_binaries_backfill_only_after_a_successful_plan_on_main(self):
+        # A failed plan skips crate, so crate's result alone would backfill after plan refused.
+        self.assertIn(
+            "    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && (needs.crate.result == 'success' || needs.crate.result == 'skipped') }}\n",
+            jobs()["binaries"],
+        )
+
+    def test_checks_and_publishing_check_out_the_workflow_commit(self):
+        # No job picks a ref at run time, so the commit the checks pass is the one crates.io publishes.
+        for workflow, names in ((WORKFLOW, ("plan", "package", "crate")), (CHECKS, tuple(jobs(CHECKS)))):
+            for name in names:
+                job = jobs(workflow)[name]
+                if "uses: ./.github/workflows/" in job:
+                    continue
+                self.assertIn("actions/checkout@", job, name)
+                self.assertNotRegex(job, r"\n +ref:", name)
+
+    def test_release_checks_upload_under_names_the_pipeline_never_reads(self):
+        # crabx-build.yml names its jobs and artifacts with this prefix; test_pipeline.py pins that.
+        checks = jobs(CHECKS)
+        self.assertIn("      prefix: release-check\n", checks["build"])
+        self.assertNotRegex(CHECKS.read_text(), r"(name|pattern): crabx-")
+        head = CHECKS.read_text().split("\njobs:\n", 1)[0]
+        self.assertIn("  workflow_dispatch:\n", head)
+        self.assertIn("permissions:\n  contents: read\n", head)
+        self.assertNotIn("permissions:", CHECKS.read_text().split("\njobs:\n", 1)[1])
 
     def test_publishing_rights_stay_in_their_jobs(self):
         found = jobs()

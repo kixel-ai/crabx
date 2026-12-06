@@ -23,12 +23,18 @@ Dependabot runs nothing locally, so run `just ci` on its PR's head before queuei
 `just ci` has no real targets or live services, so before queueing a head, Dependabot's included, dispatch on its branch (`gh workflow run <file> --ref <branch>`) and wait for a pass:
 
 - `crabx-test.yml` when it changes `pipeline/`, `.github/workflows/crabx*.yml`, or `.github/actions/crabx-archives/`.
-- `e2e.yml` when it changes `e2e.yml`, `crabx-build.yml`, `pipeline/`, `install.sh`, `install.ps1`, `release.py`, `npm/`, `src/launcher.rs`, `tests/ctrl_c.rs`, or the e2e and installer tests, since `site.yml` deploys the installers on merge.
+- `release-checks.yml` when it changes `release-checks.yml`, `e2e.yml`, `release.yml`, `crabx-build.yml`, `pipeline/`, `install.sh`, `install.ps1`, `release.py`, `npm/`, `src/launcher.rs`, `tests/ctrl_c.rs`, or the e2e and installer tests, since `site.yml` deploys the installers on merge and every release runs these checks.
 
 A fork's branch can't be dispatched upstream, and the fork's own dispatch skips the fixture. Since these runs hold write and attestation permissions, a maintainer reads a fork's change first, pushes its reviewed head to an upstream branch, dispatches there, and checks that the passing run's head SHA is that head before queueing.
 
 A PR lands once its local `quest review` rounds pass; queue the reviewed head with `quest merge <pr>`.
 The admin bypass of `main`'s rulesets is for emergencies.
+
+# Releases
+
+`release.yml` publishes a new version only after `release-checks.yml` passes on its commit, and only while that commit's pipeline files match the `pipeline-v*` pin its `binaries` job calls, since the checks build with the commit's pipeline and `binaries` with the pin's.
+After a change to `pipeline/pipeline.py`, `pipeline/requirements.txt`, `crabx-build.yml`, `crabx.yml`, or `.github/actions/crabx-archives/` lands, tag that `main` commit `pipeline-v*`, then bump the pin in `release.yml`, `src/binaries.yml`, and `pipeline/README.md` together before the next version.
+Before each pin bump or change to the target lists (`pipeline.py`'s `TARGETS`, `release.py`'s `NPM_TARGETS`), check that every published crabx version has all its release archives and npm packages, since a later pin or list would otherwise backfill a version with rules its checks never ran.
 
 # Imported code
 

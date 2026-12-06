@@ -52,7 +52,7 @@ aim. A publishing `release.yml` run
 ([46450659657](https://github.com/kixel-ai/crabx/actions/runs/46450659657), 0.3.0) took 1335
 seconds end to end. Its `check` dry run built every target again (208-402 seconds per target)
 before the release builds. Folding that dry run into the release checks
-([release checks](/quest/m0/ci/release-checks.md)) removes one full build pass.
+(release checks (`release-checks.yml`)) removes one full build pass.
 
 Where each leg runs (agent, from kixel-ai/dotfiles' `quest/m0/runner-classes/README.md` as of
 2026-11-30):
@@ -83,7 +83,7 @@ Guidance:
   defining workflow is admitted, a switched `runs-on` would queue forever, so switch only
   admitted legs.
 - Choose the runners in `release.py nightly`, the one plan release runs and batches both build
-  through ([release checks](/quest/m0/ci/release-checks.md)), so the choice reaches release
+  through (release checks (`release-checks.yml`)), so the choice reaches release
   runs too. Keep it out of `pipeline.py`'s `TARGETS`, which consumers' builds use. It picks
   self-hosted runners only for runs on `refs/heads/main`, which the groups admit; a branch
   dispatch stays on hosted runners.
@@ -107,8 +107,3 @@ Guidance:
   on the critical path.
 - Measure cold and warm runs from `main` with `gh workflow run release-checks.yml --ref main`
   once the switch lands, and record both in a comment on the merged PR.
-
-## Required
-
-- [Release checks](/quest/m0/ci/release-checks.md) - creates the `release-checks.yml` this
-  speeds up

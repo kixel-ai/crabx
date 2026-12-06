@@ -53,5 +53,4 @@ Guidance:
 
 ## Related
 
-- [Release checks](/quest/m0/ci/release-checks.md) - loses the Intel leg
 - [Release checks speed](/quest/m0/ci/release-checks-speed.md) - had the only cross-built leg

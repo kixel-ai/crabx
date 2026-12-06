@@ -81,9 +81,10 @@ jobs:
     # ...cargo publish
 ```
 
-crabx's own `release.yml` gates its crates.io publish this way, in the same run as its
-pipeline caller; the dry run's build jobs take other names and upload nothing, so they
-never collide with the release's.
+The dry run's build jobs take other names and upload nothing, so they never collide with
+the pipeline's in the same run. crabx's own `release.yml` gates its crates.io publish on its
+release checks instead, which build through the same `crabx-build.yml` with `prefix:
+release-check`, so their job and artifact names never collide with the pipeline's either.
 
 ## Targets a crate rules out
 

@@ -16,7 +16,7 @@ crabx adopts kixel-ai/quest's shared nightly batch step (kixel-ai/quest's
 - Each suite raises and clears its own alert.
 
 Batches are signal only: no release reads their results.
-[Release checks](/quest/m0/ci/release-checks.md) gate releases instead.
+Release checks (`release-checks.yml`) gate releases instead.
 
 Non-goals: building the shared batch step (kixel-ai/quest's quest), and alerting itself
 (kixel-ai/quest's `quest/m0/alerts/ci-runs.md`, which keys an entry workflow's incidents by
@@ -45,7 +45,7 @@ nightly-green commit:
 crabx today, as of `main` at d73e176: `e2e.yml` is the only scheduled check workflow
 (`cron: '17 9 * * *'`, plus the `workflow_dispatch` that `CONTRIBUTING.md` uses on branches).
 `release.yml` also runs daily (`cron: '41 7 * * *'`), but it publishes rather than checks, and
-it stays on its own schedule: [release checks](/quest/m0/ci/release-checks.md) gate it.
+it stays on its own schedule: release checks (`release-checks.yml`) gate it.
 `e2e.yml`'s concurrency is `e2e-${{ github.ref }}` with `cancel-in-progress: true`. crabx has no
 interop, mutants, miri, fuzz, or bench suites.
 
@@ -83,11 +83,6 @@ Guidance (agent, from the code; follow kixel-ai/quest's quest wherever it is mor
   longer holds once releases run their own checks.
 - Verify on the real surface: a second scheduled run with `main` unchanged cancels itself, and
   a `main` that moved only in `quest/` or `site/` runs only the suites those paths feed.
-
-## Required
-
-- [Release checks](/quest/m0/ci/release-checks.md) - `e2e.yml` calls the `release-checks.yml`
-  it creates
 
 ## Waiting
 
