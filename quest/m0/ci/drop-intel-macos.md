@@ -48,8 +48,10 @@ Guidance:
   `quest/README.md`'s Goal ("Linux, macOS, and Windows on x86_64 and arm64"), and the tests
   that name `x86_64-apple-darwin` as a built target (`test_release.py`, pipeline tests,
   `crabx-test.yml`'s fixture). Keep tests of the runtime's target detection.
-- Bump the pipeline's tag as a behavior change for consumers, and state it under the PR's
-  Impact.
+- State the consumers' behavior change under the PR's Impact. Don't cut a pipeline tag here:
+  [pipeline tag](/quest/m0/ci/pipeline-tag.md) tags and pins the commit after this lands
+  (decided 2026-12-06, maintainer, /quest-import of #156), so one tag carries this and the
+  release checks' changes.
 
 ## Related
 
