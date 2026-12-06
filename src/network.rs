@@ -95,10 +95,12 @@ const TRANSIENT_WAIT: Duration = if cfg!(test) {
 // Its client checks rate-limit headers before the status, so a 404 or 304 sent with a short limit
 // would wait it out and be asked again; crabx's callers already know what those mean.
 pub async fn send(request: reqwest::RequestBuilder, definitive: &[StatusCode]) -> reqwest::Result<Response> {
+	let (client, request) = request.build_split();
+	let request = request?;
 	let mut attempt = 1;
 	loop {
 		let retry = request.try_clone().expect("crabx sends no streaming bodies");
-		let wait = match retry.send().await {
+		let wait = match client.execute(retry).await {
 			Err(error) if error.is_timeout() || error.is_connect() => match attempt < ATTEMPTS {
 				true => TRANSIENT_WAIT,
 				false => return Err(error),
