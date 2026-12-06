@@ -3,7 +3,8 @@
 ## Goal
 
 `Cargo.lock` no longer pins a yanked crate, so `e2e.yml`'s `advisories` job (`cargo deny
---locked check advisories`, run nightly and in every release's checks) passes again. The
+--locked check advisories`, run nightly) passes again, before the planned
+[release checks](/quest/m0/ci/release-checks.md) make it a release gate. The
 lockfile diff stays narrow: only `pin-project-lite` moves.
 
 Non-goals: a `deny.toml` ignore for the yank, a broader `cargo update`, and changing where
@@ -29,10 +30,11 @@ unyanked release.
   passes. `just ci` alone doesn't query the live advisory database.
 
 Agent, 2026-12-06: Dependabot's weekly cargo group would pick 0.2.19 up on its own once its
-7-day cooldown ends (2026-12-09), but this is m0 because `advisories` also gates every release
-through [release checks](/quest/m0/ci/release-checks.md), so a release would be blocked until
-then. Decided by the maintainer in /quest-import, 2026-12-06: ✅ plan as an m0 quest (rejected:
-close and wait for Dependabot).
+7-day cooldown ends (2026-12-09). This is still m0: the red nightly suite hides any new break
+until then, and [release checks](/quest/m0/ci/release-checks.md), also m0, will run
+`advisories` before every publish, so the yank would block releases once that lands. Today
+`release.yml` runs no `cargo deny`. Decided by the maintainer in /quest-import, 2026-12-06:
+✅ plan as an m0 quest (rejected: close and wait for Dependabot).
 
 ## Closes
 
