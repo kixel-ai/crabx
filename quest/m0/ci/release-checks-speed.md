@@ -51,8 +51,8 @@ leg (~2.5 min), then `pack` and `install`. That comes to about 10 minutes, alrea
 aim. A publishing `release.yml` run
 ([46450659657](https://github.com/kixel-ai/crabx/actions/runs/46450659657), 0.3.0) took 1335
 seconds end to end. Its `check` dry run built every target again (208-402 seconds per target)
-before the release builds. Folding that dry run into the release checks
-(release checks (`release-checks.yml`)) removes one full build pass.
+before the release builds. Release runs now build through `release-checks.yml` in place of that
+dry run, which removed one full build pass.
 
 Where each leg runs (agent, from kixel-ai/dotfiles' `quest/m0/runner-classes/README.md` as of
 2026-11-30):

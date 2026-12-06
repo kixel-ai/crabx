@@ -79,8 +79,6 @@ Guidance (agent, from the code; follow kixel-ai/quest's quest wherever it is mor
   'success' && contains(fromJSON(needs.batch.outputs.suites), 'release-checks'))) }}`.
 - Only the batch job gets `actions: write`. On `main`, switch concurrency to the shared rule:
   one group per workflow, `cancel-in-progress: false`.
-- Fix the cron comments. `e2e.yml` says it runs "after release.yml's nightly run", which no
-  longer holds once releases run their own checks.
 - Verify on the real surface: a second scheduled run with `main` unchanged cancels itself, and
   a `main` that moved only in `quest/` or `site/` runs only the suites those paths feed.
 

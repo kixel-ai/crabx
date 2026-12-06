@@ -170,10 +170,10 @@ class Plan(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp) / "out"
-            with patch.dict(os.environ, {"GITHUB_OUTPUT": str(out)}), patch.object(r, "fetch", side_effect=fetch), patch.object(r.Source, "tagged", return_value=CHECKOUT) as tagged:
+            with patch.dict(os.environ, {"GITHUB_OUTPUT": str(out)}), patch.object(r, "fetch", side_effect=fetch), patch.object(r.Source, "published", return_value=CHECKOUT) as published:
                 r.npm_plan()
             # The packages come from 0.3.1's own commit.
-            tagged.assert_called_once_with("0.3.1")
+            published.assert_called_once_with("0.3.1")
             return out.read_text()
 
     def test_npm_plan_publishes_until_npm_install_resolves_every_package(self):
@@ -321,13 +321,15 @@ class Pack(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             temp = Path(temp)
             files = {"LICENSE": "old license", "README.md": "old readme", "npm/crabx.js": "old launcher", "release.py": code}
-            repository(temp / "repo", files)
-            git(temp / "repo", "tag", "crabx-v1.0.0")
+            sha = repository(temp / "repo", files)
             commit(temp / "repo", {"LICENSE": "new license", "README.md": "new readme", "npm/crabx.js": "new launcher", "release.py": (HERE / "release.py").read_text()})
-            # A fresh clone at main, without the tag, as the npm job's checkout is.
-            git(temp, "clone", "--quiet", "--no-tags", "--single-branch", str(temp / "repo"), "checkout")
-            with patch.object(r, "HERE", temp / "checkout"):
-                source = r.Source.tagged("1.0.0")
+            # A fresh clone of main's tip, as the npm job's checkout is.
+            git(temp, "clone", "--quiet", "--no-tags", "--depth=1", f"file://{temp / 'repo'}", "checkout")
+            # crates.io records 1.0.0's commit.
+            item = {"name": "crabx", "version": "1.0.0", "sha": sha, "path": ""}
+            with patch.object(r, "HERE", temp / "checkout"), patch.object(r.pipeline, "published", return_value=item) as lookup:
+                source = r.Source.published("1.0.0")
+            lookup.assert_called_once_with("crabx", "1.0.0", f"https://github.com/{r.REPO}")
             self.assertEqual(source.targets, older)
             self.assertEqual(source.files, {"LICENSE": b"old license", "README.md": b"old readme", "npm/crabx.js": b"old launcher"})
 
@@ -345,7 +347,7 @@ class Pack(unittest.TestCase):
             def download(version, directory, source):
                 shutil.copytree(temp / "archives", directory)
 
-            with patch.object(r.Source, "tagged", return_value=source), patch.object(r, "download", side_effect=download), patch.object(r, "fetch", return_value=None), patch.object(r, "wait_served") as wait, patch.object(r.subprocess, "run", side_effect=run):
+            with patch.object(r.Source, "published", return_value=source), patch.object(r, "download", side_effect=download), patch.object(r, "fetch", return_value=None), patch.object(r, "wait_served") as wait, patch.object(r.subprocess, "run", side_effect=run):
                 r.publish("1.0.0")
         wait.assert_called_once_with("1.0.0", source)
         self.assertEqual(

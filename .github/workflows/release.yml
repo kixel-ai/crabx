@@ -2,8 +2,9 @@ name: Release
 
 # Publishes crabx when main carries a version crates.io lacks: once release-checks.yml passes on
 # this commit, crates.io first, then the crabx pipeline attaches attested binaries to its
-# release, then npm. Every job checks out this run's own commit, so the checked commit is the
-# one crates.io publishes. Every step skips what is already published, so the next push,
+# release, then npm. plan, checks, package, and crate check out this run's own commit, so the
+# checked commit is the one crates.io publishes; binaries builds each version at its published
+# commit, and npm ships the published version's files from that commit too. Every step skips what is already published, so the next push,
 # schedule, or dispatch finishes what a failed run left; that version's checks passed before
 # crates.io held it, so finishing it needs none. Tags made with GITHUB_TOKEN start no workflow,
 # hence no tag trigger. A run on another branch checks and publishes nothing: crate and npm

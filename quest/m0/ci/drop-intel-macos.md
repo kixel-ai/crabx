@@ -5,7 +5,7 @@
 From the next crabx release and the next pipeline tag, nothing builds, tests, or ships
 `x86_64-apple-darwin`:
 
-- CI and release checks: `e2e.yml`'s `macos-15-intel` leg (the `runs-on` expression that
+- CI and release checks: `release-checks.yml`'s `macos-15-intel` leg (the `runs-on` expression that
   sends `x86_64-apple-darwin` there) and its x86_64 macOS build.
 - crabx's release artifacts: the `crabx-x86_64-apple-darwin` archive and the
   `@kixel/crabx-darwin-x64` npm package (`release.py`'s `NPM_TARGETS`, `npm/crabx.js`'s

@@ -112,7 +112,8 @@ def builds(version):
 
 
 def git(*args):
-    return subprocess.run(["git", *args], cwd=HERE, check=True, capture_output=True).stdout
+    # Only stdout is captured, so a failing command's own message reaches the log.
+    return subprocess.run(["git", *args], cwd=HERE, check=True, stdout=subprocess.PIPE).stdout
 
 
 def unpinned():
@@ -171,13 +172,14 @@ class Source:
         return cls(NPM_TARGETS, {path: (HERE / path).read_bytes() for path in NPM_FILES})
 
     @classmethod
-    def tagged(cls, version):
-        """The published version's, from the commit its crabx-v tag names, which that version's release checks ran on.
+    def published(cls, version):
+        """The published version's, from the commit crates.io records for it, which that version's release checks ran on.
 
-        So a backfill ships what its checks packed, even after this checkout changes the target list."""
-        tag = f"refs/tags/crabx-v{version}"
-        git("fetch", "--quiet", "--no-tags", "origin", f"+{tag}:{tag}")
-        files = {path: git("show", f"{tag}^{{commit}}:{path}") for path in (*NPM_FILES, "release.py")}
+        So a backfill ships what its checks packed, even after this checkout changes the target list.
+        crates.io's record can't change, unlike the version's crabx-v tag, which names the same commit."""
+        sha = pipeline.published("crabx", version, f"https://github.com/{REPO}")["sha"]
+        git("fetch", "--quiet", "--no-tags", "origin", sha)
+        files = {path: git("show", f"{sha}:{path}") for path in (*NPM_FILES, "release.py")}
         return cls(npm_targets(files.pop("release.py").decode()), files)
 
 
@@ -235,7 +237,7 @@ def npm_plan():
     version = newest_stable(published())
     # Unserved rather than missing, so a rerun during npm's propagation still runs the npm
     # job, which publishes nothing then and waits, before npm-check installs.
-    output(version=version, publish="true" if unserved(version, Source.tagged(version)) else "false")
+    output(version=version, publish="true" if unserved(version, Source.published(version)) else "false")
 
 
 def verify(archive, version):
@@ -336,7 +338,7 @@ def download(version, directory, source):
 
 def publish(version):
     """Publish each package npm lacks at version, the launcher last, then wait until npm install finds them all."""
-    source = Source.tagged(version)
+    source = Source.published(version)
     with tempfile.TemporaryDirectory() as temp:
         temp = Path(temp)
         download(version, temp / "archives", source)
