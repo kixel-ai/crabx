@@ -124,7 +124,10 @@ impl Index {
 		if let Some(etag) = previous.as_ref().and_then(|index| index.etag.as_deref()) {
 			request = request.header(header::IF_NONE_MATCH, etag);
 		}
-		let response = request.send().await?.error_for_status()?;
+		// A 304 goes straight to `receive`, never asked again for a rate limit it carries.
+		let response = network::send(request, &[StatusCode::NOT_MODIFIED])
+			.await?
+			.error_for_status()?;
 		Self::receive(cache, previous, response, now).await
 	}
 

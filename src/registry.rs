@@ -28,7 +28,7 @@ const TARGETS: usize = 4096;
 
 /// `name@version`'s manifest, with binaries Cargo would discover from its files.
 pub async fn manifest(client: &reqwest::Client, name: &str, version: &Version, stage: &Path) -> Result<Manifest<Meta>> {
-	let response = client.get(index::url(name)).send().await?;
+	let response = network::send(client.get(index::url(name)), &[reqwest::StatusCode::NOT_FOUND]).await?;
 	ensure!(
 		response.status() != reqwest::StatusCode::NOT_FOUND,
 		"crates.io has no crate named {name}"
@@ -40,7 +40,7 @@ pub async fn manifest(client: &reqwest::Client, name: &str, version: &Version, s
 		"https://static.crates.io/crates/{}/{}/download",
 		release.name, release.vers
 	);
-	let response = client.get(url).send().await?.error_for_status()?;
+	let response = network::send(client.get(url), &[]).await?.error_for_status()?;
 	let file = network::spool(response, stage, CRATE_BYTES)
 		.await
 		.with_context(|| format!("download {name}@{version}'s .crate"))?;
