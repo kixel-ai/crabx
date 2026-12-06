@@ -36,11 +36,13 @@ carries every pipeline change merged by then:
    kixel-ai/crabx/.github/workflows/crabx.yml`.
 3. In the pins PR, point `src/binaries.yml`, `.github/workflows/release.yml`, and both
    `pipeline/README.md` examples (the caller and the dry run) at that commit, with the
-   tag named in each pin's comment. `test_release.py` checks they agree.
+   tag named in each pin's comment. `test_release.py` checks only that the two YAML pins
+   agree, so check both README examples name the same commit too.
 4. Once it merges, confirm that the `Release` run on the merge push succeeds, `binaries`
    included, and that `release.py crate` no longer refuses on the pin.
-5. Write the tag's notes. They must mention the x86_64 macOS drop for consumers, using
-   drop-intel-macos's stub. The maintainer then pushes the tag.
+5. Put the tag's notes in the pins PR's description, mentioning the x86_64
+   macOS drop for consumers from drop-intel-macos's stub. The maintainer then pushes the tag
+   with those notes as its annotation.
 
 Bump the version as a behavior change for consumers, as drop-intel-macos's Plan says, and
 record the version chosen in the pins PR.
@@ -52,7 +54,8 @@ pinned commit.
 
 - Maintainer (action): after the pins PR merges and its merge push's `Release` run succeeds,
   `binaries` included, push the annotated tag with
-  `git tag -a pipeline-vX.Y.0 <pinned commit> -m pipeline-vX.Y.0 && git push origin pipeline-vX.Y.0`.
+  `git tag -a pipeline-vX.Y.0 <pinned commit> -F <notes file> && git push origin pipeline-vX.Y.0`,
+  where the notes file holds the notes from the pins PR's description.
   A pushed tag can't be taken back and consumers pin it, so it stays the maintainer's step.
   Check that `git ls-remote origin 'refs/tags/pipeline-vX.Y.0^{}'` prints the pinned commit.
 
