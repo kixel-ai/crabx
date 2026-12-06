@@ -110,7 +110,7 @@ class Plan(unittest.TestCase):
         self.assertEqual(self.run_crate([("0.0.1", False)]), ({"publish": "true"}, True))
 
     def test_crate_refuses_a_new_version_the_pinned_pipeline_would_build_differently(self):
-        with self.assertRaisesRegex(SystemExit, "pipeline/pipeline.py differ from the pinned pipeline p{40}.*bump the pin"):
+        with self.assertRaisesRegex(SystemExit, "pipeline/pipeline.py differ from the pinned pipeline p{40}.*pin a main commit carrying them.*pipeline/README.md's release flow"):
             self.run_crate([("0.0.1", False)], ["pipeline/pipeline.py"])
 
     def test_unpinned_names_the_pipeline_files_changed_since_the_pin(self):

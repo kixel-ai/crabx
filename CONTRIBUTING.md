@@ -34,7 +34,7 @@ The admin bypass of `main`'s rulesets is for emergencies.
 # Releases
 
 `release.yml` publishes a new version only after `release-checks.yml` passes on its commit, and only while that commit's pipeline files match the `pipeline-v*` pin its `binaries` job calls, since the checks build with the commit's pipeline and `binaries` with the pin's.
-After a change to `pipeline/pipeline.py`, `pipeline/requirements.txt`, `crabx-build.yml`, `crabx.yml`, or `.github/actions/crabx-archives/` lands, tag that `main` commit `pipeline-v*`, then bump the pin in `release.yml`, `src/binaries.yml`, and `pipeline/README.md` together before the next version.
+After a change to `pipeline/pipeline.py`, `pipeline/requirements.txt`, `crabx-build.yml`, `crabx.yml`, or `.github/actions/crabx-archives/` lands, release the pipeline from a `main` commit carrying it before the next version, following [pipeline/README.md](pipeline/README.md)'s release flow: pin that commit in `release.yml`, `src/binaries.yml`, and both `pipeline/README.md` examples, and push its `pipeline-v*` tag last.
 Before each pin bump or change to the target lists (`pipeline.py`'s `TARGETS`, `release.py`'s `NPM_TARGETS`), check that every published crabx version has all its release archives and npm packages, since a later pin or list would otherwise backfill a version with rules its checks never ran.
 
 # Imported code

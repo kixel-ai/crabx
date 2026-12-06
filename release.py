@@ -130,7 +130,7 @@ def crate():
         return
     pin, changed = unpinned()
     if changed:
-        raise SystemExit(f"{', '.join(changed)} differ from the pinned pipeline {pin}, so the release checks would not test what binaries builds: tag this commit pipeline-v*, then bump the pin in release.yml, src/binaries.yml, and pipeline/README.md before releasing")
+        raise SystemExit(f"{', '.join(changed)} differ from the pinned pipeline {pin}, so the release checks would not test what binaries builds: pin a main commit carrying them in release.yml, src/binaries.yml, and pipeline/README.md, as pipeline/README.md's release flow says (tag it pipeline-v* last), before releasing")
     output(publish="true")
 
 

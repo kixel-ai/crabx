@@ -7,8 +7,8 @@ match `main`'s. `release.yml`, `src/binaries.yml` (which `crabx init` writes), a
 `pipeline/README.md` examples pin that commit, so `release.py crate` plans the next crabx
 version again instead of refusing because the build files differ from the pin.
 
-Non-goals: changing the pin check that [release checks](/quest/m0/ci/release-checks.md)
-adds, and making the pin follow `main` automatically.
+Non-goals: changing `release.py crate`'s pin check, and making the pin follow `main`
+automatically.
 
 ## Plan
 
@@ -61,7 +61,6 @@ pinned commit.
 
 ## Required
 
-- [Release checks](/quest/m0/ci/release-checks.md) - adds the pin check and the `prefix` input
 - [Drop x86_64 macOS](/quest/m0/ci/drop-intel-macos.md) - its `TARGETS` change rides in this tag
 
 ## Closes
