@@ -85,7 +85,3 @@ Guidance (agent, from the code; follow kixel-ai/quest's quest wherever it is mor
 ## Waiting
 
 - kixel-ai/quest: quest/m0/ci/nightly-batch.md lands; check it is deleted on main
-
-## Related
-
-- [Retry transient HTTP errors](/quest/m0/ci/retry-transient-http.md) - the live red e2e cause

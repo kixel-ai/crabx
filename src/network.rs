@@ -6,7 +6,7 @@ use crate::{
 	install,
 };
 use anyhow::{Context, Result, ensure};
-use reqwest::{Client, Response};
+use reqwest::{Client, Response, StatusCode};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -77,6 +77,63 @@ pub fn github_token() -> Result<Option<String>> {
 
 /// The error for a token GitHub rejects.
 pub const REJECTED_TOKEN: &str = "GitHub rejected the GH_TOKEN or GITHUB_TOKEN token; replace or unset it";
+
+/// The most attempts [`send`] makes, binstalk-downloader's `MAX_RETRY_COUNT`.
+const ATTEMPTS: u8 = 3;
+/// The longest rate limit [`send`] waits out, binstalk-downloader's `MAX_RETRY_DURATION`.
+const LONGEST_WAIT: Duration = Duration::from_secs(120);
+/// The wait after a timeout or transient status, binstalk-downloader's `RETRY_DURATION_FOR_TIMEOUT`;
+/// none in unit tests, so they never sleep.
+const TRANSIENT_WAIT: Duration = if cfg!(test) {
+	Duration::ZERO
+} else {
+	Duration::from_millis(200)
+};
+
+/// Send an idempotent `request`, retrying transient failures as binstalk-downloader's
+/// `remote::Client` does, except that a status in `definitive` returns at once.
+// Its client checks rate-limit headers before the status, so a 404 or 304 sent with a short limit
+// would wait it out and be asked again; crabx's callers already know what those mean.
+pub async fn send(request: reqwest::RequestBuilder, definitive: &[StatusCode]) -> reqwest::Result<Response> {
+	let (client, request) = request.build_split();
+	let request = request?;
+	let mut attempt = 1;
+	loop {
+		let retry = request.try_clone().expect("crabx sends no streaming bodies");
+		let wait = match client.execute(retry).await {
+			Err(error) if error.is_timeout() || error.is_connect() => match attempt < ATTEMPTS {
+				true => TRANSIENT_WAIT,
+				false => return Err(error),
+			},
+			Err(error) => return Err(error),
+			Ok(response) => {
+				let status = response.status();
+				let wait = match binstalk_downloader::remote::rate_limit_retry_after(response.headers()) {
+					_ if definitive.contains(&status) => None,
+					// A limit outlasting the retries, or one only later requests must respect.
+					Some(wait) if wait > LONGEST_WAIT || status.is_success() => None,
+					Some(wait) => Some(wait),
+					None => matches!(
+						status,
+						StatusCode::INTERNAL_SERVER_ERROR
+							| StatusCode::BAD_GATEWAY
+							| StatusCode::SERVICE_UNAVAILABLE
+							| StatusCode::GATEWAY_TIMEOUT
+							| StatusCode::REQUEST_TIMEOUT
+							| StatusCode::TOO_MANY_REQUESTS
+					)
+					.then_some(TRANSIENT_WAIT),
+				};
+				match wait {
+					Some(wait) if attempt < ATTEMPTS => wait,
+					_ => return Ok(response),
+				}
+			}
+		};
+		tokio::time::sleep(wait).await;
+		attempt += 1;
+	}
+}
 
 /// Spool `response` to a file in `directory`, failing once it passes `limit` bytes, instead of
 /// holding the sparse index or attestation bundles in memory.
@@ -435,6 +492,74 @@ pub mod tests {
 			let _ = stream.write_all(&body).await;
 		});
 		format!("http://{address}/file")
+	}
+
+	/// Answer each request with the next of `heads` (a status line and any headers) and an empty
+	/// body, at the returned URL, counting the requests answered.
+	pub async fn script(heads: Vec<&'static str>) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+		use std::sync::{Arc, atomic::AtomicUsize, atomic::Ordering};
+		use tokio::io::{AsyncReadExt, AsyncWriteExt};
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let address = listener.local_addr().unwrap();
+		let count = Arc::new(AtomicUsize::new(0));
+		let answered = count.clone();
+		tokio::spawn(async move {
+			for head in heads {
+				let (mut stream, _) = listener.accept().await.unwrap();
+				let mut request = Vec::new();
+				while !request.ends_with(b"\r\n\r\n") {
+					request.push(stream.read_u8().await.unwrap());
+				}
+				answered.fetch_add(1, Ordering::SeqCst);
+				let response = format!("HTTP/1.1 {head}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+				stream.write_all(response.as_bytes()).await.unwrap();
+			}
+		});
+		(format!("http://{address}/file"), count)
+	}
+
+	#[test]
+	fn sending_retries_transient_failures_but_returns_definitive_and_long_limited_answers() {
+		use std::sync::atomic::Ordering;
+		let client = Client::builder().no_proxy().build().unwrap();
+		runtime().unwrap().block_on(async {
+			let send = async |heads: Vec<&'static str>, definitive: &[StatusCode]| {
+				let (url, count) = script(heads).await;
+				let status = send(client.get(url), definitive).await.unwrap().status().as_u16();
+				(status, count.load(Ordering::SeqCst))
+			};
+			assert_eq!(send(vec!["502 Bad Gateway", "200 OK"], &[]).await, (200, 2));
+			// The last answer stands once the attempts run out.
+			let failing = vec![
+				"500 Internal Server Error",
+				"503 Service Unavailable",
+				"504 Gateway Timeout",
+			];
+			assert_eq!(send(failing, &[]).await, (504, 3));
+			assert_eq!(send(vec!["404 Not Found"], &[]).await, (404, 1));
+			// A short rate limit retries any status, unless the caller knows what it means.
+			let limited = "404 Not Found\r\nx-ratelimit-remaining: 0\r\nx-ratelimit-reset: 0";
+			assert_eq!(send(vec![limited, "200 OK"], &[]).await, (200, 2));
+			assert_eq!(send(vec![limited], &[StatusCode::NOT_FOUND]).await, (404, 1));
+			let modified = "304 Not Modified\r\nRetry-After: 0";
+			assert_eq!(send(vec![modified], &[StatusCode::NOT_MODIFIED]).await, (304, 1));
+			// A limit past the retries, or on a success, is not waited out.
+			assert_eq!(
+				send(vec!["503 Service Unavailable\r\nRetry-After: 121"], &[]).await,
+				(503, 1)
+			);
+			assert_eq!(send(vec!["200 OK\r\nRetry-After: 0"], &[]).await, (200, 1));
+		});
+		// A refused connection is retried, then fails.
+		let closed = std::net::TcpListener::bind("127.0.0.1:0")
+			.unwrap()
+			.local_addr()
+			.unwrap();
+		let error = runtime()
+			.unwrap()
+			.block_on(send(client.get(format!("http://{closed}/")), &[]))
+			.unwrap_err();
+		assert!(error.is_connect(), "{error}");
 	}
 
 	#[test]

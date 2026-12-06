@@ -89,22 +89,9 @@ async fn attestations(receipt: &Receipt, subject: Subject<'_>, stage: &Path) -> 
 	let mut verified = 0;
 	let mut roots: [Option<TrustedRoot>; 2] = [None, None];
 	loop {
-		let mut request = api
-			.get(cursor.url.clone())
-			.header("Accept", "application/vnd.github+json");
-		if let Some(token) = &token {
-			request = request.bearer_auth(token);
-		}
-		let response = request.send().await.context("query GitHub attestations")?;
-		// GitHub returns 404 when there are no attestations for this digest.
-		if response.status() == reqwest::StatusCode::NOT_FOUND && cursor.page == 1 {
+		let Some(response) = query(&api, &cursor, token.as_deref()).await? else {
 			return Ok("author release (no published attestation)".into());
-		}
-		ensure!(
-			response.status() != reqwest::StatusCode::UNAUTHORIZED || token.is_none(),
-			network::REJECTED_TOKEN
-		);
-		let response = response.error_for_status().context("query GitHub attestations")?;
+		};
 		let next = response.headers().get("link").map(|v| v.to_str()).transpose()?;
 		let next = next_page(next, &cursor)?;
 		let file = network::spool(response, stage, BUNDLE_BYTES).await?;
@@ -124,7 +111,7 @@ async fn attestations(receipt: &Receipt, subject: Subject<'_>, stage: &Path) -> 
 					"invalid attestation bundle URL"
 				);
 				// External bundle storage receives no GitHub credential.
-				let response = bundles.get(url).send().await?.error_for_status()?;
+				let response = network::send(bundles.get(url), &[]).await?.error_for_status()?;
 				let file = network::spool(response, stage, BUNDLE_BYTES).await?;
 				external_bundle(file.path())?
 			}
@@ -161,6 +148,34 @@ async fn attestations(receipt: &Receipt, subject: Subject<'_>, stage: &Path) -> 
 	} else {
 		Ok("author release (no published attestation)".into())
 	}
+}
+
+/// The attestation page at `cursor`, or none when GitHub has no attestation for the digest.
+async fn query(api: &reqwest::Client, cursor: &Cursor, token: Option<&str>) -> Result<Option<reqwest::Response>> {
+	use reqwest::StatusCode;
+	let mut request = api
+		.get(cursor.url.clone())
+		.header("Accept", "application/vnd.github+json");
+	if let Some(token) = token {
+		request = request.bearer_auth(token);
+	}
+	// Both answers are final, so neither waits out a rate limit they carry to be asked again.
+	let definitive: &[_] = match cursor.page {
+		1 => &[StatusCode::NOT_FOUND, StatusCode::UNAUTHORIZED],
+		_ => &[StatusCode::UNAUTHORIZED],
+	};
+	let response = network::send(request, definitive)
+		.await
+		.context("query GitHub attestations")?;
+	// GitHub returns 404 when there are no attestations for this digest.
+	if response.status() == StatusCode::NOT_FOUND && cursor.page == 1 {
+		return Ok(None);
+	}
+	ensure!(
+		response.status() != StatusCode::UNAUTHORIZED || token.is_none(),
+		network::REJECTED_TOKEN
+	);
+	Ok(Some(response.error_for_status().context("query GitHub attestations")?))
 }
 
 // Bound allocation before decompressing, rather than trusting the advertised output length.
@@ -468,6 +483,47 @@ mod tests {
 		std::fs::write(temp.path(), compressed).unwrap();
 		let error = external_bundle(temp.path()).unwrap_err().to_string();
 		assert!(error.contains("expands past"), "{error}");
+	}
+
+	#[test]
+	fn attestation_queries_retry_transient_errors_and_fail_closed() {
+		use std::sync::atomic::Ordering;
+		let api = network::github_api_client_builder()
+			.https_only(false)
+			.no_proxy()
+			.build()
+			.unwrap();
+		let query = async |heads, page, token| {
+			let (url, count) = network::tests::script(heads).await;
+			let cursor = Cursor {
+				url: reqwest::Url::parse(&url).unwrap(),
+				page,
+			};
+			let result = query(&api, &cursor, token).await;
+			(
+				result.map(|page| page.map(|response| response.status().as_u16())),
+				count.load(Ordering::SeqCst),
+			)
+		};
+		network::runtime().unwrap().block_on(async {
+			let (page, count) = query(vec!["502 Bad Gateway", "200 OK"], 1, None).await;
+			assert_eq!((page.unwrap(), count), (Some(200), 2));
+			// Still failing after its retries, the query is an error, never "no attestation".
+			let (page, count) = query(vec!["502 Bad Gateway"; 3], 1, None).await;
+			let error = format!("{:#}", page.unwrap_err());
+			assert!(error.contains("502 Bad Gateway"), "{error}");
+			assert_eq!(count, 3);
+			// The first page's 404 says there is none, even with a short rate limit.
+			let limited = "404 Not Found\r\nx-ratelimit-remaining: 0\r\nx-ratelimit-reset: 60";
+			let (page, count) = query(vec![limited], 1, None).await;
+			assert_eq!((page.unwrap(), count), (None, 1));
+			let (page, _) = query(vec!["404 Not Found"], 2, None).await;
+			assert!(page.is_err());
+			let rejected = "401 Unauthorized\r\nx-ratelimit-remaining: 0\r\nx-ratelimit-reset: 60";
+			let (page, count) = query(vec![rejected], 2, Some("token")).await;
+			assert_eq!(page.unwrap_err().to_string(), network::REJECTED_TOKEN);
+			assert_eq!(count, 1);
+		});
 	}
 
 	#[test]
