@@ -6,11 +6,10 @@ const { spawn } = require("node:child_process");
 const { constants } = require("node:os");
 const path = require("node:path");
 
-// npm's `os` and `cpu` names for each release target; release.py builds the packages from it.
+// npm's `os` and `cpu` names for the release targets packaged by release.py.
 const TARGETS = {
 	"linux x64": "x86_64-unknown-linux-gnu",
 	"linux arm64": "aarch64-unknown-linux-gnu",
-	"darwin x64": "x86_64-apple-darwin",
 	"darwin arm64": "aarch64-apple-darwin",
 	"win32 x64": "x86_64-pc-windows-msvc",
 	"win32 arm64": "aarch64-pc-windows-msvc",
@@ -29,6 +28,9 @@ function fail(message) {
 function binary() {
 	const { platform, arch } = process;
 	if (!TARGETS[`${platform} ${arch}`]) {
+		if (platform === "darwin" && arch === "x64") {
+			fail("no prebuilt crabx for darwin x64; on Apple silicon, use arm64 Node or install.sh. On an Intel Mac, use `cargo install crabx`");
+		}
 		fail(`no prebuilt crabx for ${platform} ${arch}; install it with \`cargo install crabx\``);
 	}
 	if (platform === "linux") {
