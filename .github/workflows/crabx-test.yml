@@ -33,7 +33,7 @@ jobs:
       - name: Read each binary's dependency list
         run: |
           cargo install --locked --root "$RUNNER_TEMP/audit" rust-audit-info@0.5.4
-          for target in {x86_64,aarch64}-unknown-linux-{gnu,musl} {x86_64,aarch64}-apple-darwin {x86_64,aarch64}-pc-windows-msvc; do
+          for target in {x86_64,aarch64}-unknown-linux-{gnu,musl} aarch64-apple-darwin {x86_64,aarch64}-pc-windows-msvc; do
             root="crabx-pipeline-fixture-$target-v0.0.0"
             tar -xzf "archives/$root.tgz"
             exe=$([[ $target == *windows* ]] && echo .exe || true)

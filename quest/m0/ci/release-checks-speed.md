@@ -69,8 +69,7 @@ Where each leg runs (agent, from kixel-ai/dotfiles' `quest/m0/runner-classes/REA
 - No self-hosted class has the native hardware for macOS arm64 (dotfiles keeps public macOS
   legs on GitHub's hosted runners), arm64 Linux, or arm64 Windows. Those legs stay on
   GitHub-hosted `macos-15`, `ubuntu-24.04-arm`, and `windows-11-arm`, which are native.
-- Emulation: none. The only cross-run leg, x86_64 macOS (cross-built on Arm, tested on
-  `macos-15-intel`), leaves CI entirely ([drop x86_64 macOS](/quest/m0/ci/drop-intel-macos.md)).
+- Emulation: none. CI dropped the x86_64 macOS leg.
 - Slow signal-only work: crabx has no mutants, miri, fuzz, bench, or long-measurement suites.
 
 Guidance:

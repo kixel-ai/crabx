@@ -43,9 +43,9 @@ def archive(path, members, *, mode=0o755):
             tar.addfile(info, io.BytesIO(data))
 
 
-def archives(directory, version):
+def archives(directory, version, targets=r.NPM_TARGETS):
     directory.mkdir(parents=True, exist_ok=True)
-    for target in r.NPM_TARGETS:
+    for target in targets:
         filename = "crabx.exe" if "windows" in target else "crabx"
         members = {f"crabx-{target}-v{version}/{filename}": target.encode(), f"crabx-{target}-v{version}/{r.NOTICES}": b"notices for " + target.encode()}
         archive(directory / f"crabx-{target}-v{version}.tgz", members)
@@ -240,6 +240,20 @@ class WaitServed(unittest.TestCase):
 
 
 class Pack(unittest.TestCase):
+    def test_npm_launcher_refuses_intel_macos(self):
+        with tempfile.TemporaryDirectory() as temp:
+            platform = Path(temp) / "intel-mac.cjs"
+            platform.write_text("""
+Object.defineProperty(process, "platform", { value: "darwin" });
+Object.defineProperty(process, "arch", { value: "x64" });
+""")
+            for args in (["install"], ["--version"]):
+                with self.subTest(args=args):
+                    result = subprocess.run(["node", "--require", platform, LAUNCHER, *args], capture_output=True, text=True, timeout=30)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn("no prebuilt crabx for darwin x64; install it with `cargo install crabx`", result.stderr)
+
     def test_packages_select_by_platform_and_carry_the_binary(self):
         with tempfile.TemporaryDirectory() as temp:
             temp = Path(temp)
@@ -267,15 +281,15 @@ class Pack(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             temp = Path(temp)
             for members in (
-                {"crabx-x86_64-apple-darwin-v1.0.0/crabx": b"", "crabx-x86_64-apple-darwin-v1.0.0/extra": b""},
-                {"crabx-x86_64-apple-darwin-v1.0.0/THIRD-PARTY-NOTICES.txt": b""},
-                {"crabx-x86_64-apple-darwin-v1.0.0/crabx": b"", "crabx-x86_64-apple-darwin-v1.0.0/LICENSE": b""},
+                {"crabx-aarch64-apple-darwin-v1.0.0/crabx": b"", "crabx-aarch64-apple-darwin-v1.0.0/extra": b""},
+                {"crabx-aarch64-apple-darwin-v1.0.0/THIRD-PARTY-NOTICES.txt": b""},
+                {"crabx-aarch64-apple-darwin-v1.0.0/crabx": b"", "crabx-aarch64-apple-darwin-v1.0.0/LICENSE": b""},
                 {"../crabx": b""},
-                {"crabx-x86_64-apple-darwin-v1.0.1/crabx": b""},
+                {"crabx-aarch64-apple-darwin-v1.0.1/crabx": b""},
             ):
                 archive(temp / "a.tgz", members)
                 with self.assertRaises(ValueError):
-                    r.extract(temp / "a.tgz", "x86_64-apple-darwin", "1.0.0", temp / "out")
+                    r.extract(temp / "a.tgz", "aarch64-apple-darwin", "1.0.0", temp / "out")
 
     def test_launcher_names_the_packages_release_publishes(self):
         script = f"const l = require({json.dumps(str(LAUNCHER))}); console.log(JSON.stringify(Object.fromEntries(Object.entries(l.TARGETS).map(([k, t]) => [t, l.packageName(...k.split(' '))]))))"
@@ -289,7 +303,7 @@ class Pack(unittest.TestCase):
             return subprocess.CompletedProcess([], 0, json.dumps(out), "")
 
         with patch.object(r.subprocess, "run", return_value=attested("crabx", "1.0.0")) as run:
-            r.verify(Path("crabx-x86_64-apple-darwin-v1.0.0.tgz"), "1.0.0")
+            r.verify(Path("crabx-aarch64-apple-darwin-v1.0.0.tgz"), "1.0.0")
         argv = run.call_args.args[0]
         self.assertEqual(argv[argv.index("--signer-workflow") + 1], r.SIGNER)
         # The signer names only the pipeline's path, so a run from another branch passes it.
@@ -313,8 +327,8 @@ class Pack(unittest.TestCase):
             r.npm_targets("TARGETS = {}\n")
 
     def test_publish_ships_the_version_source_commit_not_this_checkout(self):
-        # 1.0.0's commit shipped two targets and other files; this checkout ships more since.
-        older = {"x86_64-unknown-linux-gnu": ("linux", "x64"), "aarch64-apple-darwin": ("darwin", "arm64")}
+        # The old commit shipped Intel macOS. Its package and dependency survive a backfill.
+        older = {"x86_64-unknown-linux-gnu": ("linux", "x64"), "x86_64-apple-darwin": ("darwin", "x64")}
         code = (HERE / "release.py").read_text()
         start = code.index("NPM_TARGETS = {")
         code = code[:start] + f"NPM_TARGETS = {older!r}\n" + code[code.index("\n}\n", start) + 3 :]
@@ -333,7 +347,7 @@ class Pack(unittest.TestCase):
             self.assertEqual(source.targets, older)
             self.assertEqual(source.files, {"LICENSE": b"old license", "README.md": b"old readme", "npm/crabx.js": b"old launcher"})
 
-            archives(temp / "archives", "1.0.0")
+            archives(temp / "archives", "1.0.0", older)
             published = []
 
             def run(argv, **kwargs):
@@ -354,8 +368,8 @@ class Pack(unittest.TestCase):
             published,
             [
                 ("@kixel/crabx-linux-x64-gnu", None, ["LICENSE", r.NOTICES, "bin/crabx", "package.json"], "old license"),
-                ("@kixel/crabx-darwin-arm64", None, ["LICENSE", r.NOTICES, "bin/crabx", "package.json"], "old license"),
-                ("@kixel/crabx", {"@kixel/crabx-linux-x64-gnu": "1.0.0", "@kixel/crabx-darwin-arm64": "1.0.0"}, ["LICENSE", "README.md", "crabx.js", "package.json"], "old license"),
+                ("@kixel/crabx-darwin-x64", None, ["LICENSE", r.NOTICES, "bin/crabx", "package.json"], "old license"),
+                ("@kixel/crabx", {"@kixel/crabx-linux-x64-gnu": "1.0.0", "@kixel/crabx-darwin-x64": "1.0.0"}, ["LICENSE", "README.md", "crabx.js", "package.json"], "old license"),
             ],
         )
 
@@ -399,7 +413,10 @@ class Launcher(unittest.TestCase):
         shutil.copy(LAUNCHER, self.root / r.LAUNCHER_NAME / "crabx.js")
         arch = {"x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}[os.uname().machine]
         platform = {"linux": "linux", "darwin": "darwin"}[sys.platform]
-        self.package = self.root / r.platform_name(CHECKOUT, next(t for t, p in r.NPM_TARGETS.items() if p == (platform, arch)))
+        target = next((t for t, p in r.NPM_TARGETS.items() if p == (platform, arch)), None)
+        if target is None:
+            self.skipTest(f"no prebuilt crabx for {platform} {arch}")
+        self.package = self.root / r.platform_name(CHECKOUT, target)
         (self.package / "bin").mkdir(parents=True)
         (self.package / "package.json").write_text("{}")
         # A Node without process.execve, to reach the child-process fallback.
@@ -711,15 +728,25 @@ fi
 
     def test_targets(self):
         self.fake("getconf", "echo glibc 2.39")
-        for system, machine, target in (("Linux", "aarch64", "aarch64-unknown-linux-gnu"), ("Darwin", "x86_64", "x86_64-apple-darwin"), ("Darwin", "arm64", "aarch64-apple-darwin")):
+        for system, machine, arm64, target in (
+            ("Linux", "aarch64", 0, "aarch64-unknown-linux-gnu"),
+            ("Darwin", "arm64", 0, "aarch64-apple-darwin"),
+            # A shell under Rosetta still installs the native build.
+            ("Darwin", "x86_64", 1, "aarch64-apple-darwin"),
+        ):
             self.fake("uname", f'case $1 in -s) echo {system} ;; -m) echo {machine} ;; esac')
-            self.fake("sysctl", "echo 0")
+            self.fake("sysctl", f"echo {arm64}")
             self.assertIn(f"for {target}", self.install(CRABX_VERSION="0.10.0").stderr)
-        # A shell under Rosetta still installs the native build.
-        self.fake("sysctl", "echo 1")
-        self.assertIn("for aarch64-apple-darwin", self.install(CRABX_VERSION="0.10.0").stderr)
         self.fake("uname", "case $1 in -s) echo MINGW64_NT-10.0 ;; -m) echo x86_64 ;; esac")
         self.assertIn("install.ps1", self.install().stderr)
+
+    def test_intel_macos_refuses_before_downloading(self):
+        self.fake("uname", "case $1 in -s) echo Darwin ;; -m) echo x86_64 ;; esac")
+        self.fake("sysctl", "exit 1")
+        result = self.install()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no prebuilt crabx for macOS x86_64; install it with `cargo install crabx`", result.stderr)
+        self.assertFalse((self.temp / "curl.log").exists())
 
 
 UNIX_INSTALL = "curl --proto '=https' --tlsv1.2 -fsSL https://crabx.kixel.me/install.sh | sh"
