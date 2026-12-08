@@ -28,6 +28,9 @@ function fail(message) {
 function binary() {
 	const { platform, arch } = process;
 	if (!TARGETS[`${platform} ${arch}`]) {
+		if (platform === "darwin" && arch === "x64") {
+			fail("no prebuilt crabx for darwin x64; on Apple silicon, use arm64 Node or install.sh. On an Intel Mac, use `cargo install crabx`");
+		}
 		fail(`no prebuilt crabx for ${platform} ${arch}; install it with \`cargo install crabx\``);
 	}
 	if (platform === "linux") {

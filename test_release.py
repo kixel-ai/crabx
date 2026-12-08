@@ -252,7 +252,8 @@ Object.defineProperty(process, "arch", { value: "x64" });
                     result = subprocess.run(["node", "--require", platform, LAUNCHER, *args], capture_output=True, text=True, timeout=30)
                     self.assertEqual(result.returncode, 1)
                     self.assertEqual(result.stdout, "")
-                    self.assertIn("no prebuilt crabx for darwin x64; install it with `cargo install crabx`", result.stderr)
+                    self.assertIn("on Apple silicon, use arm64 Node or install.sh", result.stderr)
+                    self.assertIn("On an Intel Mac, use `cargo install crabx`", result.stderr)
 
     def test_packages_select_by_platform_and_carry_the_binary(self):
         with tempfile.TemporaryDirectory() as temp:
