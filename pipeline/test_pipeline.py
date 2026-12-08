@@ -864,7 +864,7 @@ class Pipeline(unittest.TestCase):
     def test_discovery_does_not_plan_a_target_the_release_lists_as_skipped(self):
         windows = "x86_64-pc-windows-msvc"
         other = {**ITEM, "name": "other"}
-        body = self.release_body([p.skip_record(ITEM, windows, ["no"]), p.skip_record(other, "x86_64-apple-darwin", ["no"])])
+        body = self.release_body([p.skip_record(ITEM, windows, ["no"]), p.skip_record(other, "aarch64-apple-darwin", ["no"])])
         self.assertEqual(p.skipped_targets({"body": body}, ITEM), {windows})
         self.assertEqual(p.skipped_targets({"body": body}, {**ITEM, "version": "1.2.4"}), set())
         self.assertEqual(p.skipped_targets(None, ITEM), set())
@@ -904,8 +904,10 @@ class Pipeline(unittest.TestCase):
         windows = [t for t in all_targets if "windows" in t]
         others = [t for t in all_targets if t not in windows]
         other = {**ITEM, "name": "other"}
-        theirs = p.skip_record(other, "x86_64-apple-darwin", ["theirs"])
-        body = self.release_body([theirs], "Hand-written notes.\n")
+        theirs = p.skip_record(other, "aarch64-apple-darwin", ["theirs"])
+        retired = p.skip_record(ITEM, "x86_64-apple-darwin", ["no Intel macOS"])
+        prior = [theirs, retired]
+        body = self.release_body(prior, "Hand-written notes.\n")
         item = self.skip_item(others + windows)
         uploads, patched, calls = self.publishing(item, [], body, others, {t: ["no windows"] for t in windows})
         self.assertEqual(sorted(uploads), sorted(p.asset(item, t) for t in others))
@@ -915,15 +917,14 @@ class Pipeline(unittest.TestCase):
         self.assertEqual([kwargs["data"]["make_latest"] for _, kwargs in calls if kwargs.get("method") == "PATCH"], ["true"])
         kept, records = p.split_body(patched[0], "t")
         self.assertEqual(kept, ["Hand-written notes.", ""])
-        self.assertEqual(records, [theirs] + [p.skip_record(item, t, ["no windows"]) for t in windows])
+        self.assertEqual(records, prior + [p.skip_record(item, t, ["no windows"]) for t in windows])
         # Rerunning with the same records changes nothing, as with a skip-only backfill of what already has archives.
         uploads, patched, _ = self.publishing(self.skip_item(windows), others, patched[0], [], {t: ["no windows"] for t in windows})
         self.assertEqual((uploads, patched), ([], []))
         # A later archive for a skipped target replaces its record, and the other crates' stay.
-        uploads, patched, _ = self.publishing(self.skip_item(windows[:1]), others, patched_body := self.release_body([theirs] + [p.skip_record(item, t, ["no windows"]) for t in windows]), windows[:1], {})
+        uploads, patched, _ = self.publishing(self.skip_item(windows[:1]), others, self.release_body(records), windows[:1], {})
         self.assertEqual(uploads, [p.asset(item, windows[0])])
-        self.assertEqual(p.split_body(patched[0], "t")[1], [theirs, p.skip_record(item, windows[1], ["no windows"])])
-        self.assertIsNotNone(patched_body)
+        self.assertEqual(p.split_body(patched[0], "t")[1], prior + [p.skip_record(item, windows[1], ["no windows"])])
 
     def test_publish_keeps_notes_edited_during_the_uploads(self):
         windows = [t for t, _ in p.TARGETS if "windows" in t]

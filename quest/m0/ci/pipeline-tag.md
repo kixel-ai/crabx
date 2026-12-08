@@ -16,12 +16,12 @@ Decided 2026-12-06 (maintainer, /quest-import of #156):
 
 - ✅ Keep this as an m0 quest that unblocks crabx releases (rejected: drop it and tag by hand
   whenever a release is needed).
-- ✅ Pin after [drop x86_64 macOS](/quest/m0/ci/drop-intel-macos.md) lands, so one tag
+- ✅ Pin after the x86_64 macOS drop lands, so one tag
   carries both the release checks' `crabx-build.yml` `prefix` input and the `TARGETS` drop
   (rejected: tag right after the release checks land, then tag again after the drop). Each
   build-file change after the pinned commit blocks crabx releases again until the next tag,
   so a tag cut between them would unblock releases only briefly. This quest owns the tag
-  bump and release notes that drop-intel-macos's Plan calls for.
+  bump and release notes for the platform drop.
 
 Follow `pipeline/README.md`'s release flow, as the `pipeline-v1.3.0` tag did
 ([#122](https://github.com/kixel-ai/crabx/pull/122),
@@ -40,12 +40,15 @@ carries every pipeline change merged by then:
    agree, so check both README examples name the same commit too.
 4. Once it merges, confirm that the `Release` run on the merge push succeeds, `binaries`
    included, and that `release.py crate` no longer refuses on the pin.
-5. Put the tag's notes in the pins PR's description, mentioning the x86_64
-   macOS drop for consumers from drop-intel-macos's stub. The maintainer then pushes the tag
-   with those notes as its annotation.
+5. Put the tag's notes in the pins PR's description. Pipeline consumers' releases stop
+   shipping x86_64 macOS archives, so crabx on an Intel Mac compiles those crates with
+   Cargo when there's no usable binary. Previously published assets stay available.
+   The maintainer then pushes the tag with those notes as its annotation.
 
-Bump the version as a behavior change for consumers, as drop-intel-macos's Plan says, and
-record the version chosen in the pins PR.
+Bump the pipeline version as a behavior change for consumers and record the version
+chosen in the pins PR. The next crabx release notes should say that crabx no longer
+ships x86_64 macOS binaries or `@kixel/crabx-darwin-x64`, and that Intel Mac users
+can install with `cargo install crabx`.
 
 Delete this quest once `git ls-remote origin 'refs/tags/pipeline-vX.Y.0^{}'` prints the
 pinned commit.
@@ -58,10 +61,6 @@ pinned commit.
   where the notes file holds the notes from the pins PR's description.
   A pushed tag can't be taken back and consumers pin it, so it stays the maintainer's step.
   Check that `git ls-remote origin 'refs/tags/pipeline-vX.Y.0^{}'` prints the pinned commit.
-
-## Required
-
-- [Drop x86_64 macOS](/quest/m0/ci/drop-intel-macos.md) - its `TARGETS` change rides in this tag
 
 ## Closes
 

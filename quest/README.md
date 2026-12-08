@@ -5,8 +5,9 @@
 Someone with no Rust toolchain runs a Rust CLI as `crabx <crate>[@version] args`, as fast
 as npx on a warm cache, from a prebuilt binary for their platform, and compiles with
 Cargo only when no prebuilt binary runs there, saying so. Any crate whose releases carry assets binstall finds works,
-with quickinstall's third-party builds behind a flag. A repo opts into prebuilt builds of each crates.io version, for Linux, macOS, and Windows on x86_64 and arm64, by
-adding one configless workflow. moq's CLIs (moq-cli, moq-relay) run through crabx first,
+with quickinstall's third-party builds behind a flag. A repo adds one configless workflow
+to build each crates.io version for Apple silicon Macs and for x86_64 and arm64 on Linux
+and Windows. moq's CLIs (moq-cli, moq-relay) run through crabx first,
 from moq's own releases.
 
 Non-goals: hosting a builder, building repos that haven't opted in, builds of `main` or

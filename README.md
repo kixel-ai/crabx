@@ -38,8 +38,9 @@ cargo install crabx
 The installers fetch the newest stable release into `~/.local/bin`; set `CRABX_VERSION` or
 `CRABX_INSTALL_DIR` to choose another. `install.ps1` also adds that directory to the user's
 `Path`, which terminals opened afterwards pick up; `install.sh` only says when it is missing from `PATH`,
-so add it there yourself before running `crabx` by name. Prebuilt crabx covers x86_64 and arm64 on glibc
-Linux (2.28 or later), macOS, and Windows; elsewhere, such as on musl, use `cargo install`.
+so add it there yourself before running `crabx` by name. Prebuilt crabx covers Apple silicon Macs
+and x86_64 and arm64 on glibc Linux (2.28 or later) and Windows. npm needs arm64 Node on Apple silicon.
+On Intel Macs, musl Linux, and other platforms without prebuilt crabx, use `cargo install crabx`.
 
 The `curl | sh` and `curl.exe | iex` lines trust HTTPS, `crabx.kixel.me`, and GitHub Releases
 directly, with no attestation check. The GitHub Release archives the npm packages are built from

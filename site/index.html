@@ -48,6 +48,8 @@
   <!-- Radio tabs, so switching works without site.js. Each group's inputs come before its tabs
        and panels, in the same order, as style.css pairs them by position. -->
   <div class="install tabbed">
+    <p class="also">Prebuilt for Apple silicon Macs and for x86-64 and Arm64 on glibc Linux and Windows.
+    npm needs arm64 Node on Apple silicon. On Intel Macs, use <code>cargo install crabx</code>.</p>
     <input type="radio" name="install" id="install-npm" checked>
     <input type="radio" name="install" id="install-unix">
     <input type="radio" name="install" id="install-windows">
@@ -126,7 +128,7 @@
   <a href="https://release-plz.dev/docs/extra/releasing-binaries">alongside release-plz</a> if you
   use it.</p>
   <p class="lede">Or run <code>crabx init</code> once: it writes one workflow that builds and attests
-  binaries for six platforms each time you publish to crates.io.</p>
+  binaries for Linux, macOS, and Windows each time you publish to crates.io.</p>
   <div class="run more">
     <pre><code><span class="tk-prompt">$ </span><span class="sel"><span class="tk-bin">crabx</span> init</span>
 <span class="d">wrote /home/you/mycrate/.github/workflows/binaries.yml; commit it and push it to main</span></code></pre>

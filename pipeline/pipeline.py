@@ -27,7 +27,6 @@ TARGETS = [
     ("aarch64-unknown-linux-gnu", "ubuntu-24.04-arm"),
     ("x86_64-unknown-linux-musl", "ubuntu-24.04"),
     ("aarch64-unknown-linux-musl", "ubuntu-24.04-arm"),
-    ("x86_64-apple-darwin", "macos-15"),
     ("aarch64-apple-darwin", "macos-15"),
     ("x86_64-pc-windows-msvc", "windows-latest"),
     ("aarch64-pc-windows-msvc", "windows-11-arm"),
@@ -358,7 +357,8 @@ def valid_skip(record, item=None, target=None):
     messages = record["messages"]
     return (
         all(isinstance(record[key], str) and re.fullmatch(r"[A-Za-z0-9_.+-]+", record[key]) for key in ("crate", "version", "target"))
-        and record["target"] in [t for t, _ in TARGETS]
+        # Published release bodies may still have records for Intel macOS.
+        and (record["target"] in [t for t, _ in TARGETS] or (item is None and record["target"] == "x86_64-apple-darwin"))
         and (item is None or (record["crate"], record["version"], record["target"]) == (item["name"], item["version"], target))
         and isinstance(messages, list)
         and 1 <= len(messages) <= MAX_SKIP_MESSAGES
@@ -422,8 +422,9 @@ def with_skips(body, item, skips, published):
     SKIPS are the targets this run skipped and PUBLISHED the assets its release holds, whose targets need no record."""
     kept, records = split_body(body, item["tag"])
     mine = crate_records(records, item)
+    mine = {t: mine[t] for t, _ in TARGETS if t in mine}
     mine.update({t: skip_record(item, t, m) for t, m in skips.items()})
-    # Only this crate's records change; the rest of the body and other crates' records stay.
+    # Keep retired targets' records for older pipeline pins, along with other crates' records.
     updated = [r for r in records if r["target"] not in mine or (r["crate"], r["version"]) != (item["name"], item["version"])]
     updated += [mine[t] for t, _ in TARGETS if t in mine and asset(item, t) not in published]
     if updated == records:

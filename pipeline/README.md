@@ -1,10 +1,12 @@
 # Crate release pipeline
 
-The reusable workflow builds published binary crates for x86_64 and aarch64 GNU
-Linux, musl Linux, macOS, and Windows. Linux uses cargo-zigbuild: GNU builds link
+The reusable workflow builds published binary crates for Apple silicon Macs and
+for x86_64 and aarch64 on GNU Linux, musl Linux, and Windows. Linux uses cargo-zigbuild: GNU builds link
 glibc 2.28, and musl builds link statically, so they run on any Linux, including
 Alpine and older glibc; a musl binary naming a program interpreter fails its build.
-Musl archives start with `pipeline-v1.1.0`; earlier pins build only the other six targets.
+Musl archives start with `pipeline-v1.1.0`. Pins through `pipeline-v1.3.0` also
+build x86_64 macOS archives. Existing release assets stay available. When a release
+has no usable archive for an Intel Mac, crabx compiles the crate with Cargo.
 A crate can rule a target out, as [below](#targets-a-crate-rules-out); that starts with
 `pipeline-v1.2.0`.
 On glibc hosts, crabx and binstall pick the GNU build first. Each archive
@@ -184,7 +186,7 @@ versions published during that pause. A backfill exceeding GitHub's 256 matrix
 jobs fails explicitly.
 
 `.github/workflows/crabx-test.yml`, dispatched manually, builds the two-binary fixture
-on all eight targets, plus a second fixture that rules out musl and Windows with its own
+on every target, plus a second fixture that rules out musl and Windows with its own
 `compile_error!` while it builds on glibc Linux, so cargo-zigbuild's and Cargo's real skips
 run. It runs the publishing job's artifact checks on them, attests the
 archives without creating tags or releases, bypassing crates.io discovery, and reads
@@ -192,7 +194,7 @@ each archive's embedded dependency list back with `rust-audit-info`. It also run
 `crabx-dry-run.yml` on crabx's own checkout. Local tests
 exercise discovery, archiving, and publishing with recorded API and Cargo
 responses, classify recorded Cargo streams, and check that classification against the
-installed compiler; the fixture workflow builds the real archives on all eight targets.
+installed compiler; the fixture workflow builds the real archives on every target.
 Before tagging a pipeline release, dispatch it on the commit to tag and check each
 archive with `gh attestation verify <archive> -R kixel-ai/crabx --signer-workflow
 kixel-ai/crabx/.github/workflows/crabx.yml`. Then point `src/binaries.yml`,

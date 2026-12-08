@@ -42,11 +42,13 @@ target() {
             os=unknown-linux-gnu
             ;;
         Darwin)
-            os=apple-darwin
             # A shell under Rosetta reports x86_64 on Apple silicon.
-            if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
-                arch=arm64
+            if [ "$arch" = arm64 ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+                echo aarch64-apple-darwin
+            else
+                fail "no prebuilt crabx for macOS $arch; install it with \`cargo install crabx\`"
             fi
+            return
             ;;
         MINGW* | MSYS* | CYGWIN*) fail "on Windows, run install.ps1 from PowerShell" ;;
         *) fail "no prebuilt crabx for $(uname -s); install it with \`cargo install crabx\`" ;;
