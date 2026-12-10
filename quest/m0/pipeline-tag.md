@@ -15,8 +15,9 @@ automatically.
 Decided 2026-12-10 (maintainer, `/quest-plan` backlog audit):
 
 - ✅ Split the post-merge maintainer tag push here from the agent-ready verification and pins PR in
-  [pipeline-pins](/quest/m0/pipeline-pins.md) (rejected: keeping a single quest with a premature
-  `Waiting` entry before the pins PR exists).
+  [pipeline-pins](/quest/m0/pipeline-pins.md), so `quest waiting` marks this `Maintainer (action)`
+  as `blocked` on `pipeline-pins` instead of surfacing it as `ready` before any pins PR exists
+  (rejected: keeping a single quest whose `Waiting` entry looks ready before the pins PR exists).
 
 Once [pipeline-pins](/quest/m0/pipeline-pins.md) merges:
 

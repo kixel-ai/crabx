@@ -6,7 +6,7 @@ Run the `code` audit: `quest audit code` prints what it checks, what each findin
 
 ## Plan
 
-Baseline from the m1 run, [kixel-ai/crabx#8](https://github.com/kixel-ai/crabx/pull/8): about 2,500 lines of Rust in `src/` and `tests/`, 1,100 of Python (`release.py`, `pipeline/`), the npm launcher, two installers, and nine workflows.
+Baseline from the m1 run, [kixel-ai/crabx#8](https://github.com/kixel-ai/crabx/pull/8): about 2,500 lines of Rust in `src/` and `tests/`, 1,100 of Python (`release.py`, `pipeline/`), the npm launcher, two installers, and seven workflows (nine workflows on `main` as of 2026-12-10).
 `cargo clippy -D warnings` catches dead Rust in `src/`, since it is a binary crate; `ruff check` catches unused Python imports and names, not unused functions or return values, so search those by hand.
 
 Excluded, kept on purpose:

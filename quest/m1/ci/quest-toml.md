@@ -2,12 +2,14 @@
 
 ## Goal
 
-crabx declares its CI and formatting tasks in a root `quest.toml` and builds its dev shell through
-`quest.lib.mkFlake`, so `quest test` runs crabx's gate, nightly, and weekly suites with shared
-Nix/`mbx`/task-result caching while `justfile` keeps only interactive local commands (`just run`,
-`just fix`).
+crabx declares its `gate` and `nightly` CI tasks and formatting in a root `quest.toml` and builds
+its dev shell through `quest.lib.mkFlake`, so `quest test` runs crabx's local gate and nightly
+tasks with Nix, `mbx`, and local task-result caching while `justfile` keeps interactive local
+commands (`just run`, `just fix`) and thin delegates (`just ci`, `just check`, `just test`).
 
-Non-goals: switching `release.yml` to `stable` or `release-plz` (handled in
+Non-goals: adding `tier = "weekly"` tasks or remote task-result caching (deferred to
+[stable-promotion](/quest/m1/ci/stable-promotion.md) once `kixel-ai/quest` ships the `weekly`
+tier and remote task cache), switching `release.yml` to `stable` or `release-plz` (also in
 [stable-promotion](/quest/m1/ci/stable-promotion.md)), and modifying the reusable consumer
 pipeline (`crabx.yml`, `crabx-build.yml`, `pipeline/`).
 
@@ -23,16 +25,24 @@ Decided 2026-12-10 (maintainer, `/quest-plan` backlog audit):
 
 Guidance:
 
-- crabx's pinned `quest` (`v0.38.0`) already ships `lib.mkFlake` and `quest test`, so this quest
-  needs no quest bump first.
+- crabx's pinned `quest` (`v0.38.0`) already ships `lib.mkFlake` and `quest test` with `gate` and
+  `nightly` tiers and local on-disk task-result caching, so this quest needs no quest bump first.
+  Do not add `tier = "weekly"` here: pinned `quest` (and `v0.39.3`) does not support it yet and
+  would reject the manifest.
 - Replace the manual `flake-utils` / `pkgs.mkShell` boilerplate in `flake.nix` with
-  `quest.lib.mkFlake`, keeping crabx's extra tools (`cargo-auditable`, `cargo-deny`, `python3`,
-  `ruff`, `nodejs`, `bun`, `gh`) and `rust-toolchain.toml`.
-- Define crabx's gate tasks (`clippy`, `fmt`, `ruff`, `shellcheck`, `shfmt`, `actionlint`,
-  `zizmor`, `cargo deny --offline`, `nextest`, `test_release.py`, `test_pipeline.py`, site node
-  tests, `quest check`) in `quest.toml` and keep `justfile` thin (interactive `just run`,
-  `just fix`, and delegating `just ci` / `just check` / `just test` if retained for contributors).
-- Mark live-network tasks (`advisories`, live `e2e`, deployed site/installer checks) `cache = false`
-  so remote task caching never reuses stale live-service verdicts.
+  `quest.lib.mkFlake` (which provides `zizmor`, `shellcheck`, `shfmt`, `nixfmt`, and `taplo`),
+  keeping crabx's extra tools (`cargo-nextest`, `cargo-auditable`, `cargo-deny`, `python3`,
+  `ruff`, `nodejs`, `bun`, `gh`, `actionlint` if not provided by `mkFlake`) and
+  `rust-toolchain.toml`.
+- Define `gate` tasks in `quest.toml` covering everything `just check` and `just test` run today
+  (`clippy`, `cargo fmt --check`, `taplo format --check`, `nixfmt --check flake.nix` or
+  `quest fmt --check`, `ruff`, `shellcheck`, `shfmt`, `actionlint`, `zizmor`,
+  `cargo deny --offline`, `cargo nextest run`, `test_release.py`, `test_pipeline.py`, site node
+  tests, and `quest check`).
+- Keep `just ci`, `just check`, and `just test` in `justfile` as thin delegates to `quest test` so
+  documented contributor and pre-push commands in `AGENTS.md`, `README.md`, and `CONTRIBUTING.md`
+  keep working alongside `just run` and `just fix`.
+- Mark any live-network `nightly` tasks (`advisories`, live `e2e`, deployed site/installer checks)
+  `cache = false` so task caching never reuses stale live-service verdicts.
 - Update `check.yml` (and `.githooks/pre-push` if still present) to run through `quest test` once
   `quest.toml` is verified locally.

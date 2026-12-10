@@ -25,8 +25,9 @@ Decided 2026-12-06 (maintainer, `/quest-import` of
 Decided 2026-12-10 (maintainer, `/quest-plan` backlog audit):
 
 - ✅ Split the agent-ready verification and pins PR here from the post-merge maintainer tag push in
-  [pipeline-tag](/quest/m0/pipeline-tag.md), moved out of `m0/ci/` to top-level `m0/` (rejected:
-  one quest with a premature `Waiting` entry before the pins PR exists; keeping inside `m0/ci/`).
+  [pipeline-tag](/quest/m0/pipeline-tag.md), moved out of `m0/ci/` to top-level `m0/`, so this
+  quest is immediately unblocked while the tag wait stays `blocked` on it (rejected: one quest
+  whose `Waiting` entry surfaces as ready before the pins PR exists; keeping inside `m0/ci/`).
 
 Follow `pipeline/README.md`'s release flow, as `pipeline-v1.3.0` did
 ([kixel-ai/crabx#122](https://github.com/kixel-ai/crabx/pull/122),
