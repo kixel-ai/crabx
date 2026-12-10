@@ -105,3 +105,8 @@ verified provenance. moq's `main` already has that job
 its `release` branch, which lacks it, so the remaining work is getting the job onto the
 branch moq tags from and checking the next archives verify. That is moq-dev/moq's work,
 planned in its own quest tree.
+
+## Skipped audits
+
+- tests - retired in quest v0.39.3; drop this entry when landing https://github.com/kixel-ai/crabx/pull/159
+- tree - retired in quest v0.39.3; drop this entry when landing https://github.com/kixel-ai/crabx/pull/159
