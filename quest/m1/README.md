@@ -1,5 +1,5 @@
-# m1: after the first publish
+# m1: next
 
 ## Goal
 
-The work after crabx's first publish.
+Follow-up work after `m0`'s release blockers clear: CI unification and milestone audits.
