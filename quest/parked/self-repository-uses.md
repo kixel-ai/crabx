@@ -18,6 +18,6 @@ zizmor's `self-repository` audit is re-enabled in `.github/zizmor.yml`.
   `release-checks.yml` before queueing, per `CONTRIBUTING.md`, and cutting a subsequent
   `pipeline-v*` pin bump since both are in `release.py`'s `PIPELINE_FILES`.
 
-## Parked
+## Waiting
 
-- until actionlint accepts `$/` ([rhysd/actionlint#711](https://github.com/rhysd/actionlint/issues/711)) and nixpkgs ships that release - `just check` runs actionlint, which rejects it today
+- actionlint and nixpkgs: until actionlint accepts `$/` ([rhysd/actionlint#711](https://github.com/rhysd/actionlint/issues/711)) and nixpkgs ships that release - `just check` runs actionlint, which rejects it today
