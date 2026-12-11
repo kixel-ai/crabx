@@ -71,10 +71,14 @@ paths = [
 caches = ["mbx"]
 run = "cargo nextest run --locked"
 
-# The release's packages and installers, which test_release.py checks against every tracked file.
+# The release's packages and installers, which test_release.py checks against every tracked file. Its `cargo package
+# --offline` needs the locked dependencies downloaded, which no other test is ordered to do first.
 [tests.release]
 tier = "gate"
-run = "python3 -I test_release.py"
+run = """
+cargo fetch --locked
+python3 -I test_release.py
+"""
 
 [tests.pipeline]
 tier = "gate"

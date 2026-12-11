@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# The documented `curl | sh` and the page, as crabx.kixel.me serves them from main, run under the host's own /bin/sh.
-# e2e.yml runs it nightly, as does quest.toml's deployed test. It installs into a new directory under a new HOME and XDG
-# directories, so it never touches the caller's crabx or its launchers.
+# The documented `curl | sh` and the page, as crabx.kixel.me serves them from main. e2e.yml runs it nightly without
+# Nix, so `sh` is the runner's own /bin/sh; quest.toml's deployed test runs it in the dev shell, whose `sh` is Nix's
+# bash. It installs into a new directory under a new HOME and XDG directories, so it never touches the caller's crabx or
+# its launchers.
 set -euo pipefail
 
 temp=$(mktemp -d)
