@@ -14,7 +14,8 @@ ci *args:
 check *args:
     quest test --all --only lint --only actionlint --only deny --only clippy --only quest-check {{ args }}
 
-# Exercise cache execution, trust policy, the release's packages, the pipeline, the site's setup form, and its page structure without the network.
+# Exercise cache execution, trust policy, the release's packages, the pipeline, the site's setup form, and its page structure.
+# Queries no live service (only crates.io for crates not yet cached).
 test *args:
     quest test --all --only test --only release --only pipeline --only site {{ args }}
 
