@@ -92,10 +92,6 @@ Guidance:
   publishing enforces the pin check, `release-checks.yml` on the bumped commit, and `stable`
   attestation verification.
 
-## Required
-
-- [Adopt quest.toml and quest.lib.mkFlake](/quest/m1/ci/quest-toml.md) - defines crabx's gate and nightly tasks for the shared batch workflow
-
 ## Waiting
 
 - kixel-ai/quest: `quest/m0/ci/nightly-batch.md` and `quest/m0/ci/release-check-target.md` land; check both are deleted on `main`
