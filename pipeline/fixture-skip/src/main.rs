@@ -4,5 +4,5 @@
 compile_error!("crabx-pipeline-fixture-skip does not support musl or Windows");
 
 fn main() {
-    println!("crabx skip fixture");
+	println!("crabx skip fixture");
 }

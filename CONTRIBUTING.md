@@ -19,6 +19,7 @@ Have at least these sections:
 # Landing
 
 CI runs no checks on pull requests; `check` reruns `just ci` after each push to `main`.
+`just ci` runs `quest.toml`'s gate tests, reusing a test's cached pass when the files it reads are unchanged; `just ci --no-cache` reruns them all.
 Dependabot runs nothing locally, so run `just ci` on its PR's head before queueing it.
 `just ci` has no real targets or live services, so before queueing a head, Dependabot's included, dispatch on its branch (`gh workflow run <file> --ref <branch>`) and wait for a pass:
 
