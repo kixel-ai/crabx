@@ -1,0 +1,113 @@
+# `just ci` runs the gate tier, which check.yml reruns after each push to main; `just check` and `just test` run its
+# lint and test halves. Each test's `paths` are the files it reads, so `quest test` skips a test no change reaches and
+# reuses its pass for the same files. A test without `paths` reads every file.
+
+[repo]
+# mkFlake builds the dev shell's toolchain from it.
+shell = ["rust-toolchain.toml"]
+
+# The files `quest fmt` (mkFlake's treefmt) formats, checked without writing, so no test rewrites what another reads,
+# then the Python and shell lints.
+[tests.lint]
+tier = "gate"
+paths = ["**/*.rs", "**/*.sh", ".envrc", "**/*.nix", "**/*.toml", ".editorconfig", "**/*.py"]
+run = """
+# The working tree's files, as the test's cache hashes them: tracked and untracked, unignored, less those deleted unstaged.
+listed() {
+	git ls-files -z --cached --others --exclude-standard -- "$@" | while IFS= read -r -d '' file; do
+		if [[ -e $file ]]; then printf '%s\\0' "$file"; fi
+	done
+}
+# treefmt's rustfmt flags: each file on its own, which also reaches the pipeline's fixture crates.
+listed '*.rs' | xargs -0 -r rustfmt --check --config skip_children=true --edition 2024
+listed '*.sh' .envrc | xargs -0 -r shfmt -d
+listed '*.nix' | xargs -0 -r nixfmt --check
+taplo format --check
+ruff check --select F
+listed '*.sh' | xargs -0 -r shellcheck
+"""
+
+[tests.actionlint]
+tier = "gate"
+paths = [".github/"]
+run = """
+actionlint
+zizmor --offline --quiet .github
+"""
+
+# Queries no live database (only crates.io for crates not yet cached); the nightly advisories test checks new RustSec
+# advisories.
+[tests.deny]
+tier = "gate"
+paths = ["Cargo.toml", "Cargo.lock", "deny.toml"]
+run = """
+# cargo-deny reads every platform's manifests, which a host build never downloads.
+cargo fetch --locked
+cargo deny --locked --offline check licenses bans sources
+"""
+
+# The runner and its local fork of binstalk's fetchers.
+[tests.clippy]
+tier = "gate"
+paths = ["src/", "vendor/", "tests/*.rs", "tests/data/", "build.rs", "Cargo.toml", "Cargo.lock", "clippy.toml", ".cargo/"]
+caches = ["mbx"]
+run = "cargo clippy --locked --all-targets -- -D warnings"
+
+# Cache execution and trust policy without the network. src/init.rs's tests read the pipeline's README.
+[tests.test]
+tier = "gate"
+paths = [
+    "src/",
+    "vendor/",
+    "tests/*.rs",
+    "tests/data/",
+    "build.rs",
+    "Cargo.toml",
+    "Cargo.lock",
+    ".cargo/",
+    ".config/nextest.toml",
+    "pipeline/README.md",
+]
+caches = ["mbx"]
+run = "cargo nextest run --locked"
+
+# The release's packages and installers, which test_release.py checks against every tracked file. Its `cargo package
+# --offline` needs the locked dependencies downloaded, which no other test is ordered to do first.
+[tests.release]
+tier = "gate"
+run = """
+cargo fetch --locked
+python3 -I test_release.py
+"""
+
+[tests.pipeline]
+tier = "gate"
+paths = ["pipeline/", ".github/"]
+caches = ["mbx"]
+run = "python3 -I pipeline/test_pipeline.py"
+
+# The site's setup form and its page structure.
+[tests.site]
+tier = "gate"
+paths = ["site/", "src/binaries.yml", "pipeline/README.md"]
+run = "node --test site/link.test.mjs site/page.test.mjs"
+
+# Reads every quest and root file it links.
+[tests.quest-check]
+tier = "gate"
+run = "quest check"
+
+# The locked dependency tree against today's RustSec advisories, which release-checks.yml runs before each release and
+# nightly. A live database, so never a cached pass, and no `paths`, so a run that selects tests by changed files never
+# skips it.
+[tests.advisories]
+tier = "nightly"
+cache = false
+run = "cargo deny --locked check advisories"
+
+# The documented `curl | sh` and the page, as crabx.kixel.me serves them from main, which e2e.yml checks nightly.
+[tests.deployed]
+tier = "nightly"
+os = ["linux", "macos"]
+cache = false
+run = "tests/deployed.sh"

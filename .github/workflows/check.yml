@@ -1,6 +1,6 @@
 name: Check
 
-# `just ci` after each push to main, coalesced; pull requests run it locally before pushing.
+# quest.toml's gate tests (`just ci`) after each push to main, coalesced; pull requests run them locally before pushing.
 on:
   push:
     branches: [main]
@@ -35,7 +35,7 @@ jobs:
             ~/.cargo/registry/cache
             target
           key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'flake.lock') }}
-      - run: nix develop --command just ci
+      - run: nix develop --command quest test --tier gate --all
         env:
           # A fresh checkout rebuilds crabx itself whole, so incremental state is only cache weight.
           CARGO_INCREMENTAL: 0

@@ -1,3 +1,3 @@
 fn main() {
-    println!("crabx fixture");
+	println!("crabx fixture");
 }

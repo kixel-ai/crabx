@@ -41,21 +41,14 @@ jobs:
           if ($LASTEXITCODE) { throw "install.ps1 from crabx.kixel.me failed to install a crate: $LASTEXITCODE" }
           if ((& (Join-Path $env:CRABX_INSTALL_DIR 'fnox.exe') --version) -ne 'fnox 1.50.0') { throw 'install.ps1 from crabx.kixel.me did not install the crate it was given' }
 
-  # The documented `curl | sh`, from crabx.kixel.me, and the page there.
+  # The documented `curl | sh`, from crabx.kixel.me, under the runner's own /bin/sh, and the page there.
   site:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    defaults:
-      run:
-        shell: bash
+    timeout-minutes: 10
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          export CRABX_INSTALL_DIR="$RUNNER_TEMP/crabx-bin"
-          curl --proto '=https' --tlsv1.2 -fsSL https://crabx.kixel.me/install.sh | sh
-          "$CRABX_INSTALL_DIR/crabx" --version
-          curl --proto '=https' --tlsv1.2 -fsSL https://crabx.kixel.me/install.sh | sh -s -- fnox@1.50.0
-          [ "$("$CRABX_INSTALL_DIR/fnox" --version)" = 'fnox 1.50.0' ]
-          curl --proto '=https' --tlsv1.2 -fsS https://crabx.kixel.me/ -o index.html
-          grep -qF '<title>crabx' index.html
+        run: tests/deployed.sh
