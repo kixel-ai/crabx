@@ -41,7 +41,7 @@ jobs:
           if ($LASTEXITCODE) { throw "install.ps1 from crabx.kixel.me failed to install a crate: $LASTEXITCODE" }
           if ((& (Join-Path $env:CRABX_INSTALL_DIR 'fnox.exe') --version) -ne 'fnox 1.50.0') { throw 'install.ps1 from crabx.kixel.me did not install the crate it was given' }
 
-  # The documented `curl | sh`, from crabx.kixel.me, and the page there: quest.toml's deployed test.
+  # The documented `curl | sh`, from crabx.kixel.me, under the runner's own /bin/sh, and the page there.
   site:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -49,7 +49,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/nix
       - env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: nix develop --command quest test --only deployed
+        run: tests/deployed.sh

@@ -24,7 +24,7 @@ Dependabot runs nothing locally, so run `just ci` on its PR's head before queuei
 `just ci` has no real targets or live services, so before queueing a head, Dependabot's included, dispatch on its branch (`gh workflow run <file> --ref <branch>`) and wait for a pass:
 
 - `crabx-test.yml` when it changes `pipeline/`, `.github/workflows/crabx*.yml`, or `.github/actions/crabx-archives/`.
-- `e2e.yml` when it changes `e2e.yml`, whose deployed-site jobs `release-checks.yml` doesn't run.
+- `e2e.yml` when it changes `e2e.yml` or `tests/deployed.sh`, whose deployed-site jobs `release-checks.yml` doesn't run.
 - `release-checks.yml` when it changes `release-checks.yml`, `crabx-build.yml`, `pipeline/`, `install.sh`, `install.ps1`, `release.py`, `npm/`, `src/launcher.rs`, `tests/ctrl_c.rs`, or the e2e and installer tests, since `site.yml` deploys the installers on merge and every release runs these checks.
 
 A fork's branch can't be dispatched upstream, and the fork's own dispatch skips the fixture. Since these runs hold write and attestation permissions, a maintainer reads a fork's change first, pushes its reviewed head to an upstream branch, dispatches there, and checks that the passing run's head SHA is that head before queueing.

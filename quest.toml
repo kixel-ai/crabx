@@ -94,10 +94,10 @@ tier = "gate"
 run = "quest check"
 
 # The locked dependency tree against today's RustSec advisories, which release-checks.yml runs before each release and
-# nightly. A live database, so never a cached pass.
+# nightly. A live database, so never a cached pass, and no `paths`, so a run that selects tests by changed files never
+# skips it.
 [tests.advisories]
 tier = "nightly"
-paths = ["Cargo.toml", "Cargo.lock", "deny.toml"]
 cache = false
 run = "cargo deny --locked check advisories"
 
@@ -106,14 +106,4 @@ run = "cargo deny --locked check advisories"
 tier = "nightly"
 os = ["linux", "macos"]
 cache = false
-run = """
-CRABX_INSTALL_DIR=$(mktemp -d)
-export CRABX_INSTALL_DIR
-trap 'rm -rf "$CRABX_INSTALL_DIR"' EXIT
-curl --proto '=https' --tlsv1.2 -fsSL https://crabx.kixel.me/install.sh | sh
-"$CRABX_INSTALL_DIR/crabx" --version
-curl --proto '=https' --tlsv1.2 -fsSL https://crabx.kixel.me/install.sh | sh -s -- fnox@1.50.0
-[ "$("$CRABX_INSTALL_DIR/fnox" --version)" = 'fnox 1.50.0' ]
-page=$(curl --proto '=https' --tlsv1.2 -fsS https://crabx.kixel.me/)
-[[ $page == *'<title>crabx'* ]]
-"""
+run = "tests/deployed.sh"

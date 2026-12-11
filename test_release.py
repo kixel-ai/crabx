@@ -758,7 +758,7 @@ class PublishedCommands(unittest.TestCase):
     """The bootstrap commands, which run unverified code from the network, carry their hardening everywhere."""
 
     def test_readme_installers_and_nightly_checks_carry_the_commands(self):
-        for path, command in (("README.md", UNIX_INSTALL), ("README.md", WINDOWS_INSTALL), ("install.sh", UNIX_INSTALL), ("install.ps1", WINDOWS_INSTALL), ("quest.toml", UNIX_INSTALL), (".github/workflows/e2e.yml", WINDOWS_INSTALL)):
+        for path, command in (("README.md", UNIX_INSTALL), ("README.md", WINDOWS_INSTALL), ("install.sh", UNIX_INSTALL), ("install.ps1", WINDOWS_INSTALL), ("tests/deployed.sh", UNIX_INSTALL), (".github/workflows/e2e.yml", WINDOWS_INSTALL)):
             self.assertIn(command, (HERE / path).read_text(), path)
 
     def test_the_site_shows_the_commands_and_the_preview_names_none(self):
