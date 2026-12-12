@@ -2,7 +2,7 @@
 
 ## Goal
 
-Run the `deps` audit: `quest audit deps` prints what it checks, what each finding becomes, and how to plan its next run.
+Audit dependencies, vendored forks, pinned toolchains, and workflow actions for outdated or vulnerable versions, plan follow-up upgrades, and update the baseline for the next run.
 
 ## Plan
 
@@ -11,9 +11,9 @@ Run the `deps` audit: `quest audit deps` prints what it checks, what each findin
 - Check first: the fork's drift from cargo-bins/cargo-binstall, compared by commit from the revision `vendor/README.md` names, and whether upstream has taken its resolver-capacity fix.
 - Check whether crates on crates.io use [one release archive per binary](https://github.com/cargo-bins/cargo-binstall/blob/e69b6ac6d20c3a0af99cc49f476079138df91e7d/SUPPORT.md#one-package-per-binary). crabx currently treats those URLs as misses. If crates use them, scope how to verify and stage their archives as one install.
 
-## Audit
+## Role
 
-- deps
+- advice
 
 ## Required
 

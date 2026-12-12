@@ -2,7 +2,7 @@
 
 ## Goal
 
-Run the `invariants` audit: `quest audit invariants` prints what it checks, what each finding becomes, and how to plan its next run.
+Audit repository invariants and hostile-input parser boundaries, propose or plan follow-up property tests or fuzz targets, and update the baseline for the next run.
 
 ## Plan
 
@@ -16,9 +16,9 @@ Priority hostile-input parser boundaries noted in the 2026-11-29 pre-release aud
 
 Once the invariants are cataloged and verified, link or summarize the invariant-to-test matrix in `SECURITY.md`.
 
-## Audit
+## Role
 
-- invariants
+- advice
 
 ## Required
 
