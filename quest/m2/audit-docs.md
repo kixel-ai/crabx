@@ -2,7 +2,7 @@
 
 ## Goal
 
-Run the `docs` audit: `quest audit docs` prints what it checks, what each finding becomes, and how to plan its next run.
+Audit repository documentation, site claims, and deployed installers against the code, plan follow-up fixes, and update the baseline for the next run.
 
 ## Plan
 
@@ -12,9 +12,9 @@ Run the `docs` audit: `quest audit docs` prints what it checks, what each findin
 - crabx is a binary crate, so it has no exported items for a missing-docs lint to check.
 - `cargo install crabx`, `npx @kixel/crabx@latest install crabx`, and `npm install -g @kixel/crabx` are all live (`@kixel/crabx` is on npm, while unscoped `npx crabx` / `bunx crabx` remain dropped); check them end to end.
 
-## Audit
+## Role
 
-- docs
+- advice
 
 ## Required
 

@@ -2,7 +2,7 @@
 
 ## Goal
 
-Run the `cost` audit: `quest audit cost` prints what it checks, what each finding becomes, and how to plan its next run.
+Audit build, test, and CI cost across the repository, propose concrete reductions or plan follow-up quests for regressions, and update the baseline for the next run.
 
 ## Plan
 
@@ -30,9 +30,9 @@ Tried and rejected:
 - Dropping crabx's own artifacts from the cache with `cargo clean -p crabx` before the save: they are 138 MiB of 949 MiB of `target`, a tenth of it compressed, for one more step.
 - A `restore-keys` fallback for the cargo cache: `main` would save stale artifacts with each new lockfile.
 
-## Audit
+## Role
 
-- cost
+- advice
 
 ## Required
 

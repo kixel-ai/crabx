@@ -2,7 +2,7 @@
 
 ## Goal
 
-Run the `code` audit: `quest audit code` prints what it checks, what each finding becomes, and how to plan its next run.
+Audit the codebase for dead code, duplication, and unnecessary complexity, plan follow-up cleanups, and update the baseline for the next run.
 
 ## Plan
 
@@ -19,9 +19,9 @@ Excluded, kept on purpose:
 
 Check first: whatever landed since the m1 run.
 
-## Audit
+## Role
 
-- code
+- advice
 
 ## Required
 
