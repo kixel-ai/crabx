@@ -86,7 +86,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    uses: kixel-ai/crabx/.github/workflows/crabx.yml@eaa6420d4ab136af922ef5b8e9cd6f7a367ba756 # pipeline-v1.3.0
+    uses: kixel-ai/crabx/.github/workflows/crabx.yml@94b6eac99bd20f84f9ff8a9596c3b148fd7b7b87 # pipeline-v1.3.0
 
   # A skipped ancestor, such as crate on a retry, skips every job after it unless its own
   # condition checks a status; these check their direct dependency instead.
@@ -146,7 +146,7 @@ jobs:
         with:
           persist-credentials: false
       # Trusted publishing needs npm 11.5.1 or later.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
       - name: Publish
