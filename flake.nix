@@ -11,8 +11,6 @@
     # quest's nixpkgs, so every repository's dev shell gets the same C compiler and mbx
     # shares build scripts, proc-macros, and the crates built on them across repositories.
     nixpkgs.follows = "quest/nixpkgs";
-    # The quest CLI and `lib.mkFlake`, which builds the dev shell and serves the quest guide and
-    # skills the stubs in .claude/skills call. `nix flake update quest` upgrades them.
     quest.url = "github:kixel-ai/quest";
   };
 
