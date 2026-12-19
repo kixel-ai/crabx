@@ -35,7 +35,13 @@ jobs:
             ~/.cargo/registry/cache
             target
           key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'flake.lock') }}
-      - run: nix develop --command quest test --tier gate --all
+      - run: |
+          rev=$(jq -er '.nodes[.nodes.root.inputs.quest].locked.rev' flake.lock)
+          echo "Quest revision $rev"
+          nix build --out-link "$RUNNER_TEMP/quest" "github:kixel-ai/quest/$rev"
+          "$RUNNER_TEMP/quest/bin/quest" --version
+          export PATH="$RUNNER_TEMP/quest/bin:$PATH"
+          nix develop --command quest test --tier gate --all
         env:
           # A fresh checkout rebuilds crabx itself whole, so incremental state is only cache weight.
           CARGO_INCREMENTAL: 0
