@@ -15,10 +15,10 @@ include = ["/LICENSE", "/README.md", "/build.rs", "/pipeline/README.md", "/src",
 
 [dependencies]
 async-trait = "0.1.92"
-binstalk-bins = "0.9.0"
-binstalk-downloader = { version = "0.15.0", default-features = false, features = ["static", "rustls", "zlib-rs"] }
+binstalk-bins = "0.10.0"
+binstalk-downloader = { version = "0.16.0", default-features = false, features = ["static", "rustls", "zlib-rs"] }
 binstalk-git-repo-api = "0.6.0"
-binstalk-types = "0.12.0"
+binstalk-types = "0.13.0"
 bzip2 = "0.6.1"
 bytes = "1.12.1"
 compact_str = "0.10.0"
@@ -27,7 +27,7 @@ cargo_toml = "1.0.1"
 either = "1.19.0"
 # The decoders binstalk-downloader extracts with, already in the tree, so crabx can unpack within budgets.
 flate2 = { version = "1.1.11", default-features = false }
-itertools = "0.15.0"
+itertools = "0.16.0"
 leon = "3.0.3"
 leon-macros = "1.0.4"
 liblzma = "0.4.9"
@@ -51,7 +51,7 @@ semver = { version = "1.0.28", features = ["serde"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
 snap = "1.1.2"
-sigstore-verify = { version = "0.17.0", features = ["tuf"] }
+sigstore-verify = { version = "0.18.0", features = ["tuf"] }
 tempfile = "3.27.0"
 tokio = { version = "1.52.3", features = ["rt", "time"] }
 
