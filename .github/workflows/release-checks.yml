@@ -8,7 +8,15 @@ name: Release checks
 # a change before queueing it. Every job checks out this workflow's own commit.
 on:
   workflow_call:
+    inputs:
+      advisories:
+        type: boolean
+        default: true
   workflow_dispatch:
+    inputs:
+      advisories:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -220,17 +228,5 @@ jobs:
   # New RustSec advisories against the locked dependency tree this commit ships, quest.toml's
   # nightly advisories test; `just check` queries no live advisory database.
   advisories:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/nix
-      - run: |
-          rev=$(jq -er '.nodes[.nodes.root.inputs.quest].locked.rev' flake.lock)
-          echo "Quest revision $rev"
-          nix build --out-link "$RUNNER_TEMP/quest" "github:kixel-ai/quest/$rev"
-          "$RUNNER_TEMP/quest/bin/quest" --version
-          export PATH="$RUNNER_TEMP/quest/bin:$PATH"
-          nix develop --command quest test --only advisories --all
+    if: ${{ inputs.advisories }}
+    uses: ./.github/workflows/advisories.yml
