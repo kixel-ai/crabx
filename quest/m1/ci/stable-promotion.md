@@ -8,7 +8,7 @@ and `quest/m0/ci/release-check-target.md`, planned in
 [kixel-ai/quest#1158](https://github.com/kixel-ai/quest/pull/1158) and
 [kixel-ai/quest#1376](https://github.com/kixel-ai/quest/pull/1376)):
 
-- `e2e.yml` becomes crabx's coalesced 6-hourly nightly entry workflow, skipping unchanged `main`
+- `e2e.yml` becomes crabx's coalesced nightly entry workflow, run once a day, skipping unchanged `main`
   heads and refreshing the `quest-sync/main-to-stable -> stable` Promotion PR once release-gating
   suites pass.
 - Signal-only weekly checks (`deployed` live-site / deployed-installer checks from `e2e.yml`'s
@@ -83,7 +83,7 @@ Guidance:
   - Update `AGENTS.md`, `SECURITY.md` (`--source-ref`), and `RISK.md` (adding the `stable`
     release/promotion branch pattern) to match.
 - Keep `advisories` in its own reusable `advisories.yml` called by both `release-checks.yml` and
-  the weekly workflow, skipping it in the 6-hourly batch run so RustSec failures alert once under
+  the weekly workflow, skipping it in the nightly batch run so RustSec failures alert once under
   the weekly suite while release checks still enforce it.
 - Enable remote task-result caching (`task-cache-remote`) for deterministic tasks once `quest`
   ships it, keeping live-network jobs uncached.
