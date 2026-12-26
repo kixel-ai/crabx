@@ -645,6 +645,7 @@ dependencies = [
  "clap",
  "compact_str",
  "directories",
+ "dunce",
  "either",
  "flate2",
  "itertools 0.16.0",

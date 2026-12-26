@@ -194,7 +194,7 @@ fn install_crate(dir: &Path, parsed: &cli::Args, options: &[String], krate: &str
 		link(dir, &name, &mut launcher)?;
 		eprintln!(
 			"crabx install: installed {}, which runs {bin} from {krate} through crabx",
-			launcher.path.display()
+			display_path(&launcher.path).display()
 		);
 	}
 	Ok(())
@@ -217,7 +217,7 @@ pub fn list() -> Result<()> {
 		writeln!(
 			out,
 			"{name}  {}  crabx {}{status}",
-			launcher.path.display(),
+			display_path(&launcher.path).display(),
 			launcher.args.iter().map(|arg| quote(arg)).collect::<Vec<_>>().join(" ")
 		)?;
 	}
@@ -253,19 +253,20 @@ pub fn uninstall(names: Vec<String>) -> Result<()> {
 		match launcher.found()? {
 			Found::Launcher => {
 				#[cfg(unix)]
-				fs::remove_file(&launcher.path).with_context(|| format!("delete {}", launcher.path.display()))?;
+				fs::remove_file(&launcher.path)
+					.with_context(|| format!("delete {}", display_path(&launcher.path).display()))?;
 				// A running launcher can't be deleted, but can move aside for the next install's sweep.
 				#[cfg(windows)]
 				drop(retire(&launcher.path)?);
-				eprintln!("crabx uninstall: deleted {}", launcher.path.display());
+				eprintln!("crabx uninstall: deleted {}", display_path(&launcher.path).display());
 			}
 			Found::Missing => eprintln!(
 				"crabx uninstall: {} was already deleted; forgetting it",
-				launcher.path.display()
+				display_path(&launcher.path).display()
 			),
 			Found::Other => eprintln!(
 				"crabx uninstall: {} is no longer crabx's launcher, so it stays; forgetting it",
-				launcher.path.display()
+				display_path(&launcher.path).display()
 			),
 		}
 		Launcher::forget(&name)?;
@@ -289,6 +290,19 @@ fn valid(name: &str) -> bool {
 	cache::valid_binary(name) && bins::is_valid_bin_name(name)
 }
 
+/// Simplify the Windows extended-length prefix for human-facing launcher paths while keeping it
+/// in the stored record for path identity and long-path support.
+fn display_path(path: &Path) -> &Path {
+	#[cfg(windows)]
+	{
+		dunce::simplified(path)
+	}
+	#[cfg(not(windows))]
+	{
+		path
+	}
+}
+
 /// The launcher name for the binary `bin`, lowercase as `name` reports it.
 fn launcher_name(bin: &str) -> Result<String> {
 	ensure!(valid(bin), "{bin:?} is not a usable binary name for a launcher");
@@ -310,7 +324,7 @@ fn check(dir: &Path, name: &str, path: &Path, krate: &str, bin: &str) -> Result<
 	{
 		bail!(
 			"{name} already has a launcher at {}; delete it to install {name} into {}",
-			existing.path.display(),
+			display_path(&existing.path).display(),
 			dir.display()
 		);
 	}
@@ -327,7 +341,7 @@ fn check(dir: &Path, name: &str, path: &Path, krate: &str, bin: &str) -> Result<
 			// A record crabx 0.2 wrote names no binary: it ran the crate's default binary, as this install does.
 			same_crate(&runs.krate, krate) && runs.bin.as_deref().is_none_or(|runs| runs == bin),
 			"{} already runs {}; delete it to install {bin} from {krate} there",
-			recorded.path.display(),
+			display_path(&recorded.path).display(),
 			runs.describe()
 		);
 	}
@@ -551,7 +565,7 @@ fn install_self(dir: &Path) -> Result<()> {
 			Found::Other => {
 				eprintln!(
 					"crabx install: {} is no longer crabx's launcher; forgetting it",
-					launcher.path.display()
+					display_path(&launcher.path).display()
 				);
 				Launcher::forget(&name)?;
 			}
@@ -571,7 +585,7 @@ fn link(dir: &Path, name: &str, launcher: &mut Launcher) -> Result<()> {
 	let temp = tempfile::Builder::new()
 		.prefix(".crabx-")
 		.make_in(dir, link)
-		.with_context(|| format!("link {} to crabx", launcher.path.display()))?;
+		.with_context(|| format!("link {} to crabx", display_path(&launcher.path).display()))?;
 	if cfg!(unix) {
 		launcher.save(name)?;
 		return replace(temp, &launcher.path);
@@ -738,5 +752,22 @@ mod tests {
 		assert!(super::same_file(&real.join("moq-cli"), &alias.join("moq-cli")));
 		assert!(!super::same_file(&real.join("moq-cli"), &alias.join("moq-relay")));
 		assert!(!super::same_file(&real.join("moq-cli"), &temp.path().join("moq-cli")));
+	}
+
+	#[cfg(windows)]
+	#[test]
+	fn display_path_simplifies_canonical_drive_paths() {
+		let path = std::path::Path::new(r"\\?\C:\Users\crabx\bin\fixture.exe");
+		assert_eq!(
+			super::display_path(path),
+			std::path::Path::new(r"C:\Users\crabx\bin\fixture.exe")
+		);
+	}
+
+	#[cfg(windows)]
+	#[test]
+	fn display_path_keeps_extended_unc_paths() {
+		let path = std::path::Path::new(r"\\?\UNC\server\share\fixture.exe");
+		assert_eq!(super::display_path(path), path);
 	}
 }

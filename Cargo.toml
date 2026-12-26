@@ -64,6 +64,9 @@ tokio = { version = "1.52.3", features = ["test-util"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.183"
 
+[target.'cfg(windows)'.dependencies]
+dunce = "1.0.5"
+
 [profile.release]
 strip = true
 # Whole-program optimization: a smaller download for every user, paid in build time by each
