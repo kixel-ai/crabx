@@ -20,10 +20,4 @@ jobs:
     env:
       CARGO_INCREMENTAL: 0
     steps:
-      # Actions expressions ignore case. Git ref names are case-sensitive.
-      - run: test "$GITHUB_REF" = refs/heads/quest-queue/main/candidate
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: mbx setup --yes
-      - run: nix develop --command just ci
+      - uses: kixel-ai/quest/.github/actions/queue-run@20b0bc73d8f515ed8580dc459f6375c5dbec0d91 # v0.39.36
