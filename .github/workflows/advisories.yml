@@ -17,10 +17,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/nix
-      - run: |
-          rev=$(jq -er '.nodes[.nodes.root.inputs.quest].locked.rev' flake.lock)
-          echo "Quest revision $rev"
-          nix build --out-link "$RUNNER_TEMP/quest" "github:kixel-ai/quest/$rev"
+      - name: Install Quest
+        env:
+          NIX_CONFIG: access-tokens = github.com=${{ github.token }}
+        run: |
+          nix build --accept-flake-config --out-link "$RUNNER_TEMP/quest" github:kixel-ai/quest
           "$RUNNER_TEMP/quest/bin/quest" --version
-          export PATH="$RUNNER_TEMP/quest/bin:$PATH"
-          nix develop --command quest test --only advisories --all
+          echo "$RUNNER_TEMP/quest/bin" >> "$GITHUB_PATH"
+      - name: Run advisories
+        run: nix develop --command quest test --only advisories --all
