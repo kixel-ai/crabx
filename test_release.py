@@ -812,9 +812,11 @@ class Workflow(unittest.TestCase):
         # annotated tag, so the release pins the tag's commit, as every caller does.
         pin = re.search(r"\n    uses: (\S+@[0-9a-f]{40} # pipeline-v\S+)\n", (HERE / "src/binaries.yml").read_text())[1]
         self.assertIn(f"\n    uses: {pin}\n", jobs()["binaries"] + "\n")
-        # The pin release.py compares this commit's pipeline files against, and the README's examples.
+        # The pin release.py compares this commit's pipeline files against.
         self.assertEqual(r.PIN.search(WORKFLOW.read_text())[0].strip(), f"uses: {pin}")
-        self.assertIn(f"    uses: {pin}\n", (HERE / "pipeline/README.md").read_text())
+        # The README's two examples: the caller and the dry run.
+        examples = re.findall(r"\n    uses: (kixel-ai/crabx/\S+@.*)\n", (HERE / "pipeline/README.md").read_text())
+        self.assertEqual(examples, [pin, pin.replace("/crabx.yml@", "/crabx-dry-run.yml@")])
 
     def test_release_checks_gate_every_new_version(self):
         found = jobs()

@@ -57,7 +57,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    uses: kixel-ai/crabx/.github/workflows/crabx.yml@eaa6420d4ab136af922ef5b8e9cd6f7a367ba756 # pipeline-v1.3.0
+    uses: kixel-ai/crabx/.github/workflows/crabx.yml@a7fe1a901946847d4df6550c22888b651ad6f553 # pipeline-v1.4.0
 ```
 
 `crabx init` fills in origin's default branch and pins this release's immutable
@@ -77,7 +77,7 @@ commit or later, the first to hold it:
 ```yaml
 jobs:
   check:
-    uses: kixel-ai/crabx/.github/workflows/crabx-dry-run.yml@eaa6420d4ab136af922ef5b8e9cd6f7a367ba756 # pipeline-v1.3.0
+    uses: kixel-ai/crabx/.github/workflows/crabx-dry-run.yml@a7fe1a901946847d4df6550c22888b651ad6f553 # pipeline-v1.4.0
   publish:
     needs: check
     # ...cargo publish
@@ -201,7 +201,7 @@ kixel-ai/crabx/.github/workflows/crabx.yml`. Then point `src/binaries.yml`,
 `.github/workflows/release.yml`, the caller above, and the dry-run example at that commit and merge, so
 the `Release` run on the merge push exercises the pin. Once it succeeds, push an
 annotated tag (`git tag -a`) on the pinned commit, last because it is
-irreversible; a crabx test keeps the first and last pins identical.
+irreversible; crabx's tests keep all four pins identical.
 
 References: [binstall archive defaults](https://github.com/cargo-bins/cargo-binstall/blob/main/SUPPORT.md),
 [reusable job identity](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#job-context),
