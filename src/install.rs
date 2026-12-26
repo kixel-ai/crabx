@@ -17,7 +17,7 @@ use anyhow::{Context, Result, bail, ensure};
 use binstalk_bins::{self as bins, BinFile};
 use binstalk_downloader::remote;
 use binstalk_git_repo_api::gh_api_client::GhApiClient;
-use binstalk_types::cargo_toml_binstall::{PkgMeta, Strategy};
+use binstalk_types::cargo_toml_binstall::{PkgFmt, PkgMeta, Strategy};
 use semver::{Version, VersionReq};
 use std::{collections::BTreeSet, fs, path::Path, str::FromStr, sync::Arc, time::Duration};
 
@@ -120,7 +120,7 @@ struct Package<'a> {
 	bins: Vec<(String, bool)>,
 }
 
-fn download_builder(redirects: &origin::Redirects) -> reqwest::ClientBuilder {
+fn download_builder(redirects: &origin::Redirects) -> remote::ClientBuilder {
 	remote::Client::default_builder(
 		concat!("crabx/", env!("CARGO_PKG_VERSION")),
 		None,
@@ -128,9 +128,12 @@ fn download_builder(redirects: &origin::Redirects) -> reqwest::ClientBuilder {
 		Default::default(),
 		&mut std::iter::empty(),
 	)
-	.redirect(redirects.policy())
-	.timeout(Duration::from_secs(300))
-	.read_timeout(Duration::from_secs(30))
+	.map(|builder| {
+		builder
+			.redirect(redirects.policy())
+			.timeout(Duration::from_secs(300))
+			.read_timeout(Duration::from_secs(30))
+	})
 }
 
 /// Install the first usable prebuilt release of `name@version`, or None when none runs here.
@@ -216,12 +219,13 @@ async fn fetch_package(
 			tier.into_iter()
 				.map(|target| -> Result<Arc<TargetDataErased>> {
 					let target_related_info = TargetTriple::from_str(&target)?;
-					let meta = package.meta.merge_overrides(
-						package
-							.meta
-							.overrides
-							.get_matching(&target, &target_related_info.cfgs()),
-					);
+					// The vendored fetchers 0.11.0 came from cargo-binstall 1.28.0.
+					let binstall_version = Version::new(1, 28, 0);
+					let meta = package.meta.merge_overrides(package.meta.overrides.get_matching(
+						&target,
+						&target_related_info.cfgs(),
+						&binstall_version,
+					));
 					Ok(Arc::new(TargetData {
 						target,
 						meta,
@@ -352,18 +356,32 @@ impl Package<'_> {
 			version: &version,
 			repo: self.repository.as_deref(),
 			meta: fetcher.target_meta(),
-			bin_path: &download,
 			install_path: &install,
 			target_related_info: &target_related_info,
 		};
-		let bin_dir = layout(&data, &self.bins, discovery_name)?;
+		let bin_dir = layout(&data, &download, &self.bins, discovery_name)?;
 		let template = leon::Template::parse(&bin_dir)?;
 		let mut files = Vec::new();
 		let mut sources = BTreeSet::new();
+		let pkg_fmt = fetcher.pkg_fmt();
 		for (name, required) in &self.bins {
-			let file = BinFile::new(&data, name, &template, &mut |p| download.join(p).is_dir(), true, &[])?;
+			let file = BinFile::new(
+				&data,
+				name,
+				&template,
+				&mut |p| download.join(p).is_dir(),
+				&mut |p| {
+					if pkg_fmt.is_single_file() {
+						(p == Path::new(PkgFmt::SINGLE_FILE_NAME)).then(|| download.clone())
+					} else {
+						Some(download.join(p))
+					}
+				},
+				true,
+				&[],
+			)?;
 			// Extraction creates no links, so this is a file the archive holds.
-			if !file.source.is_file() {
+			if !file.source().is_file() {
 				ensure!(
 					!required,
 					"release archive omits required binary {name:?} at {}",
@@ -372,12 +390,12 @@ impl Package<'_> {
 				continue;
 			}
 			ensure!(
-				sources.insert(file.source.clone()),
+				sources.insert(file.source().to_owned()),
 				"release maps several binaries to the same file"
 			);
 			// Only a static musl build for this machine runs on a glibc host; a dynamic one needs a loader it lacks.
 			if fetcher.target().ends_with("-linux-musl") {
-				let dynamic = elf_interpreter(&file.source, fetcher.target()).with_context(|| {
+				let dynamic = elf_interpreter(file.source(), fetcher.target()).with_context(|| {
 					format!(
 						"{}@{}'s {} build is not a usable executable; use --build to compile explicitly",
 						self.name,
@@ -418,7 +436,7 @@ fn remove(download: &Path) -> Result<()> {
 	Ok(())
 }
 
-fn layout(data: &bins::Data<'_>, binaries: &[(String, bool)], discovery_name: &str) -> Result<String> {
+fn layout(data: &bins::Data<'_>, bin_path: &Path, binaries: &[(String, bool)], discovery_name: &str) -> Result<String> {
 	if let Some(template) = &data.meta.bin_dir {
 		return Ok(template.clone());
 	}
@@ -430,11 +448,10 @@ fn layout(data: &bins::Data<'_>, binaries: &[(String, bool)], discovery_name: &s
 			version: data.version,
 			repo: data.repo,
 			meta: data.meta.clone(),
-			bin_path: data.bin_path,
 			install_path: data.install_path,
 			target_related_info: data.target_related_info,
 		};
-		let direct = bins::infer_bin_dir_template(&named, &mut |p| data.bin_path.join(p).is_dir(), None).into_owned();
+		let direct = bins::infer_bin_dir_template(&named, &mut |p| bin_path.join(p).is_dir(), None).into_owned();
 		// Templates separate with `/` on every host, and leon reads Windows' `\` as an escape.
 		let nested = match direct.rsplit_once('/') {
 			Some((parent, _)) => format!("{parent}/bin/{{ bin }}{{ binary-ext }}"),
@@ -451,11 +468,18 @@ fn layout(data: &bins::Data<'_>, binaries: &[(String, bool)], discovery_name: &s
 				data,
 				name,
 				&template,
-				&mut |p| data.bin_path.join(p).is_dir(),
+				&mut |p| bin_path.join(p).is_dir(),
+				&mut |p| {
+					if data.meta.pkg_fmt.is_some_and(PkgFmt::is_single_file) {
+						(p == Path::new(PkgFmt::SINGLE_FILE_NAME)).then(|| bin_path.to_owned())
+					} else {
+						Some(bin_path.join(p))
+					}
+				},
 				true,
 				&[],
 			)?;
-			let exists = file.source.is_file();
+			let exists = file.source().is_file();
 			found |= exists;
 			complete &= exists || !required;
 		}
@@ -719,7 +743,7 @@ mod tests {
 			};
 			let install = async {
 				let redirects = origin::Redirects::default();
-				let builder = download_builder(&redirects).https_only(false).no_proxy();
+				let builder = download_builder(&redirects).map(|builder| builder.https_only(false).no_proxy());
 				let client =
 					remote::Client::from_builder(builder, 1000.try_into().unwrap(), 100.try_into().unwrap()).unwrap();
 				let gh = GhApiClient::new(client.clone(), None);
@@ -815,16 +839,16 @@ pkg-url = "http://{address}/{url}"
 						.unwrap();
 					let _ = wait.await;
 				});
-				let mut builder = download_builder(&origin::Redirects::default())
-					.https_only(false)
-					.no_proxy();
+				let mut builder =
+					download_builder(&origin::Redirects::default()).map(|builder| builder.https_only(false).no_proxy());
 				if total {
 					// Isolate the total deadline from the shorter read deadline.
-					builder = builder.read_timeout(Duration::from_secs(600));
+					builder = builder.map(|builder| builder.read_timeout(Duration::from_secs(600)));
 				}
-				let mut response = builder
-					.build()
-					.unwrap()
+				let client =
+					remote::Client::from_builder(builder, 1000.try_into().unwrap(), 100.try_into().unwrap()).unwrap();
+				let mut response = client
+					.get_inner()
 					.get(format!("http://{address}"))
 					.send()
 					.await
@@ -860,24 +884,25 @@ pkg-url = "http://{address}/{url}"
 			version: "0.14.16",
 			repo: None,
 			meta: PkgMeta::default(),
-			bin_path: temp.path(),
 			install_path: temp.path(),
 			target_related_info: &target,
 		};
 		let binaries = [("moq".to_owned(), true)];
 		let source = |data: &bins::Data<'_>| {
-			let chosen = layout(data, &binaries, "moq").unwrap();
+			let chosen = layout(data, temp.path(), &binaries, "moq").unwrap();
 			let template = leon::Template::parse(&chosen).unwrap();
 			BinFile::new(
 				data,
 				"moq",
 				&template,
-				&mut |p| data.bin_path.join(p).is_dir(),
+				&mut |p| temp.path().join(p).is_dir(),
+				&mut |p| Some(temp.path().join(p)),
 				true,
 				&[],
 			)
 			.unwrap()
-			.source
+			.source()
+			.to_owned()
 		};
 		assert_eq!(source(&data), nested.join(&name));
 		// A direct executable wins even when the archive also has a bin directory.

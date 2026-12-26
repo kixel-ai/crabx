@@ -44,12 +44,7 @@ pub(super) async fn get_if_exists(client: &Client, url: &Url) -> Result<Option<R
 	{
 		return Ok(None);
 	}
-	let status = response.error_for_status_ref()?.status();
-	if !status.is_success() {
-		// A redirect left unfollowed, such as one without a Location, is a broken host, not a miss.
-		let err = std::io::Error::other(format!("{url} answered {status}, not a file"));
-		return Err(DownloadError::from(err).into());
-	}
+	response.error_for_status_ref()?;
 	Ok(Some(response))
 }
 
@@ -170,7 +165,12 @@ mod tests {
 			}
 		}
 		let builder = Client::default_builder("crabx-test", None, true, Default::default(), &mut std::iter::empty());
-		let client = Client::from_builder(builder.no_proxy(), 1.try_into().unwrap(), 100.try_into().unwrap()).unwrap();
+		let client = Client::from_builder(
+			builder.map(|builder| builder.no_proxy()),
+			1.try_into().unwrap(),
+			100.try_into().unwrap(),
+		)
+		.unwrap();
 		let serve =
 			|declared| async move { Url::parse(&crate::network::tests::serve(vec![7; 1000], declared).await).unwrap() };
 		crate::network::runtime().unwrap().block_on(async {

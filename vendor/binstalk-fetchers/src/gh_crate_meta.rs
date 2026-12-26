@@ -4,7 +4,7 @@ use std::{
 	sync::{Arc, Mutex, OnceLock},
 };
 
-use binstalk_types::cargo_toml_binstall::Strategy;
+use binstalk_types::cargo_toml_binstall::{SigningAlgorithm, Strategy};
 use compact_str::{CompactString, ToCompactString};
 use either::Either;
 use itertools::Itertools;
@@ -272,6 +272,9 @@ impl super::Fetcher for GhCrateMeta {
 				return Err(FetchError::MissingSignature);
 			}
 			(_, Some(config)) => {
+				if !matches!(config.algorithm, SigningAlgorithm::Minisign) {
+					return Err(FetchError::UnsupportedSigningAlgorithm(config.algorithm));
+				}
 				let template = match config.file.as_deref() {
 					Some(file) => Template::parse(file)?,
 					None => leon_macros::template!("{ url }.sig"),
