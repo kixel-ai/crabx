@@ -34,7 +34,10 @@ _spec.loader.exec_module(pipeline)
 NOTICES = pipeline.NOTICES
 # The files that decide what the pinned pipeline builds. Release checks build with this checkout's,
 # so a new version is planned only while they match the pin's, and the checks test what ships.
-PIPELINE_FILES = ("pipeline/pipeline.py", "pipeline/requirements.txt", ".github/workflows/crabx-build.yml", ".github/workflows/crabx.yml", ".github/actions/crabx-archives/")
+PIPELINE_FILES = (
+    "pipeline/pipeline.py", "pipeline/requirements.txt", "pipeline/spdx.zip",
+    ".github/workflows/crabx-build.yml", ".github/workflows/crabx.yml", ".github/actions/crabx-archives/",
+)
 PIN = re.compile(r"\n    uses: kixel-ai/crabx/\.github/workflows/crabx\.yml@([0-9a-f]{40}) # pipeline-v\S+\n")
 # npm's names for each release target, as the launcher maps them. npm publishing reads them, as
 # every file it ships, from the version's own source commit; see Source.

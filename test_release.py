@@ -124,8 +124,10 @@ class Plan(unittest.TestCase):
                 # Neither the crate, the pipeline's tests, nor the README naming the pin build anything.
                 commit(temp, {"src/main.rs": "v2", "pipeline/test_pipeline.py": "v2", "pipeline/README.md": "v2"})
                 self.assertEqual(r.unpinned(), (pin, []))
+                commit(temp, {"pipeline/spdx.zip": "v2"})
+                self.assertEqual(r.unpinned(), (pin, ["pipeline/spdx.zip"]))
                 commit(temp, {"pipeline/pipeline.py": "v2", ".github/actions/crabx-archives/action.yml": "v2"})
-                self.assertEqual(r.unpinned(), (pin, [".github/actions/crabx-archives/action.yml", "pipeline/pipeline.py"]))
+                self.assertEqual(r.unpinned(), (pin, [".github/actions/crabx-archives/action.yml", "pipeline/pipeline.py", "pipeline/spdx.zip"]))
 
     def test_nightly_builds_every_target(self):
         with patch.dict(os.environ, PLAN_ENV):
@@ -400,6 +402,7 @@ class Crate(unittest.TestCase):
             reads.update(re.findall(r'env!\("CARGO_MANIFEST_DIR"\), "/([^"]+)"', text))
         self.assertIn("pipeline/README.md", reads)
         self.assertLessEqual(reads, set(listed))
+        self.assertNotIn("pipeline/spdx.zip", listed)
 
 
 @unittest.skipIf(sys.platform == "win32", "the fake binary is a shell script")

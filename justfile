@@ -19,6 +19,10 @@ check *args:
 test *args:
     quest test --all --only test --only release --only pipeline --only site {{ args }}
 
+# Fetch the pinned SPDX license list and compare the rebuilt archive byte for byte.
+verify-spdx:
+    python3 -I pipeline/vendor_spdx.py
+
 # Run crabx from the development checkout.
 run *args:
     cargo run --locked -- {{ args }}

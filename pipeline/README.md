@@ -22,7 +22,13 @@ package, it gives the name, version, license expression, authors, and the `licen
 every root `LICENSE*`, `LICENCE*`, `COPYING*`, `NOTICE*`, and `COPYRIGHT*` file or
 directory it ships. A package that ships no license text of its own, only notices,
 others' licenses, or nothing, also gets the standard text of each license its
-expression names, from a pinned commit of SPDX's license list. It then adds the standard library's
+expression names. Pins through `pipeline-v1.4.0` fetch those texts from GitHub.
+This checkout reads them offline from [spdx.zip](spdx.zip). The archive holds the complete
+`text/` tree of [SPDX's license list](https://github.com/spdx/license-list-data#licensing-information),
+including exceptions and deprecated licenses, each with its original terms.
+[vendor_spdx.py](vendor_spdx.py) records the pin and refresh instructions. Run
+`just verify-spdx` in the Nix dev shell to compare it with upstream.
+The pipeline then adds the standard library's
 notices from the building toolchain's `COPYRIGHT-library.html`, which needs Rust
 1.85 or later. Musl archives add musl's copyright from zig. GNU archives add an
 LGPL-2.1 notice, with the complete source, for each glibc startup source zig ships

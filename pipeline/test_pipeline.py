@@ -273,13 +273,16 @@ class Pipeline(unittest.TestCase):
         self.assertIn("-------- LGPL-2.1-or-later (standard text)\n\nLGPL standard\n", linux)
 
     def test_notices_for_libc(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        p.spdx.cache_clear()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(p.urllib.request, "urlopen", side_effect=AssertionError("unexpected network request")):
             # Musl links statically as a whole.
             self.assertIn("musl libc\nLicense: MIT\n\nmusl as a whole", p.libc_notice("aarch64-unknown-linux-musl", self.zig_lib(tmp), "0.17.1"))
             lib = self.zig_lib(tmp + "/all", exception=())
             self.assertEqual(p.libc_notice("x86_64-unknown-linux-gnu", lib, "0.17.1"), "")
             (lib / "libc/glibc/sysdeps/aarch64/start-2.33.S").write_text("/* LGPL only */\n")
-            self.assertIn("sysdeps/aarch64/start-2.33.S\n\n/* LGPL only */", p.libc_notice("aarch64-unknown-linux-gnu", lib, "0.17.1"))
+            notice = p.libc_notice("aarch64-unknown-linux-gnu", lib, "0.17.1")
+            self.assertIn("sysdeps/aarch64/start-2.33.S\n\n/* LGPL only */", notice)
+            self.assertIn("GNU LESSER GENERAL PUBLIC LICENSE\n\nVersion 2.1, February 1999", notice)
             # A zig whose glibc sources moved could link code nothing checked.
             (lib / "libc/glibc/sysdeps/x86_64/start-2.33.S").unlink()
             with self.assertRaisesRegex(ValueError, "no glibc entry point for x86_64"):
@@ -312,8 +315,17 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(p.license_ids("(MIT OR Apache-2.0) AND Unicode-3.0"), ["MIT", "Apache-2.0", "Unicode-3.0"])
         self.assertEqual(p.license_ids("Apache-2.0 / MIT"), ["Apache-2.0", "MIT"])
         self.assertEqual(p.license_ids("GPL-2.0+ OR MIT OR MIT"), ["GPL-2.0+", "MIT"])
-        with self.assertRaisesRegex(ValueError, "not an SPDX license identifier"):
-            p.spdx("../MIT")
+
+    def test_spdx_offline(self):
+        p.spdx.cache_clear()
+        with patch.object(p.urllib.request, "urlopen", side_effect=AssertionError("unexpected network request")):
+            self.assertTrue(p.spdx("MIT").startswith("MIT License\n"))
+            self.assertIn("LLVM Exceptions to the Apache 2.0 License", p.spdx("LLVM-exception"))
+            self.assertIn("GNU GENERAL PUBLIC LICENSE\nVersion 2, June 1991", p.spdx("GPL-2.0+"))
+            with self.assertRaisesRegex(ValueError, "SPDX has no standard text for LicenseRef-unknown"):
+                p.spdx("LicenseRef-unknown")
+            with self.assertRaisesRegex(ValueError, "not an SPDX license identifier"):
+                p.spdx("../MIT")
 
     def test_zig_env(self):
         env = '.{\n    .zig_exe = "/z/zig",\n    .lib_dir = "/z/lib\\\\x",\n    .std_dir = "/z/lib/std",\n    .version = "0.17.1",\n}\n'

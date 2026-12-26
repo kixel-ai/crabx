@@ -47,8 +47,8 @@ NOTICES = "THIRD-PARTY-NOTICES.txt"
 # notices, matched by uppercase name prefix.
 LICENSE_TEXTS = ("LICENSE", "LICENCE", "COPYING")
 LICENSE_FILES = LICENSE_TEXTS + ("NOTICE", "COPYRIGHT")
-# Standard license texts, for a package that ships none, from SPDX's license list v3.29.0.
-SPDX_TEXT = "https://raw.githubusercontent.com/spdx/license-list-data/31ba1a50e5397e00a304dbadc76531740e89ee48/text/"
+# Standard license and exception texts from the revision pinned in vendor_spdx.py.
+SPDX = Path(__file__).resolve().parent / "spdx.zip"
 # What a glibc source says to grant unlimited permission to link and distribute it, so its object needs no notice.
 GLIBC_EXCEPTION = "unlimited permission to link the compiled version of this file with other programs, and to distribute those programs"
 # A skipped target's record is shown in the release body, so it is small and single-line.
@@ -647,13 +647,12 @@ def spdx(id):
     """SPDX's standard text of a license or exception, which may be a deprecated identifier."""
     if not re.fullmatch(r"[A-Za-z0-9.+-]+", id):
         raise ValueError(f"{id!r} is not an SPDX license identifier, and its package ships no license text")
-    for path in (id, "deprecated_" + id):
-        try:
-            with urllib.request.urlopen(urllib.request.Request(SPDX_TEXT + path + ".txt", headers={"User-Agent": "crabx-release-pipeline"}), timeout=60) as response:
-                return text(response.read())
-        except urllib.error.HTTPError as error:
-            if error.code != 404:
-                raise
+    with zipfile.ZipFile(SPDX) as archive:
+        for name in (f"{id}.txt", f"deprecated_{id}.txt"):
+            try:
+                return text(archive.read(name))
+            except KeyError:
+                continue
     raise ValueError(f"SPDX has no standard text for {id}, and its package ships no license text")
 
 
