@@ -673,25 +673,39 @@ mod tests {
 	#[test]
 	fn only_dynamic_elf_names_an_interpreter() {
 		let temp = tempfile::tempdir().unwrap();
-		let elf = |second| elf(62, second);
 		let path = temp.path().join("bin");
 		let musl = "x86_64-unknown-linux-musl";
-		fs::write(&path, elf(3)).unwrap();
+		fs::write(&path, elf(62, 3)).unwrap();
 		assert!(elf_interpreter(&path, musl).unwrap());
-		fs::write(&path, elf(1)).unwrap();
+		fs::write(&path, elf(62, 1)).unwrap();
 		assert!(!elf_interpreter(&path, musl).unwrap());
-		// Built for another machine, or 32-bit.
-		assert!(elf_interpreter(&path, "aarch64-unknown-linux-musl").is_err());
-		let mut narrow = elf(1);
+		// aarch64 uses EM_AARCH64 (183); unknown architectures fail loudly.
+		fs::write(&path, elf(183, 3)).unwrap();
+		assert!(elf_interpreter(&path, "aarch64-unknown-linux-musl").unwrap());
+		fs::write(&path, elf(183, 1)).unwrap();
+		assert!(!elf_interpreter(&path, "aarch64-unknown-linux-musl").unwrap());
+		assert!(elf_interpreter(&path, "riscv64gc-unknown-linux-musl").is_err());
+		// Built for another machine, 32-bit, or big-endian.
+		assert!(elf_interpreter(&path, musl).is_err());
+		let mut narrow = elf(62, 1);
 		narrow[4] = 1;
 		fs::write(&path, narrow).unwrap();
 		assert!(elf_interpreter(&path, musl).is_err());
-		// Truncated anywhere inside the program-header table, even past the last type field.
-		fs::write(&path, &elf(1)[..64 + 56 + 4]).unwrap();
+		let mut big_endian = elf(62, 1);
+		big_endian[5] = 2;
+		fs::write(&path, big_endian).unwrap();
+		assert!(elf_interpreter(&path, musl).is_err());
+		// Truncated anywhere inside the program-header table, even past the last type field,
+		// or with a program-header offset that would overflow u64.
+		fs::write(&path, &elf(62, 1)[..64 + 56 + 4]).unwrap();
+		assert!(elf_interpreter(&path, musl).is_err());
+		let mut overflow = elf(62, 1);
+		overflow[0x20..0x28].copy_from_slice(&(u64::MAX - 16).to_le_bytes());
+		fs::write(&path, overflow).unwrap();
 		assert!(elf_interpreter(&path, musl).is_err());
 		// Linux loads only its own entry size, and only a non-empty table.
 		for (at, value) in [(0x36, 4u16), (0x36, 64), (0x38, 0)] {
-			let mut malformed = elf(1);
+			let mut malformed = elf(62, 1);
 			malformed.resize(64 + 2 * 64, 0);
 			malformed[at..at + 2].copy_from_slice(&value.to_le_bytes());
 			fs::write(&path, malformed).unwrap();

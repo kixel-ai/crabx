@@ -543,4 +543,60 @@ pub mod tests {
 		assert!(format!("{:#}", result.unwrap_err()).contains("unpacks to more than"));
 		assert!(written(&temp.path().join("out")).1 <= SMALL.extracted);
 	}
+
+	#[test]
+	fn links_in_tar_and_zip_archives_are_skipped() {
+		// Tar symlinks and hardlinks are never unpacked; regular files beside them still unpack.
+		let mut builder = tar::Builder::new(Vec::new());
+		let mut append_link = |name: &str, target: &str, kind: tar::EntryType| {
+			let mut header = tar::Header::new_ustar();
+			header.set_entry_type(kind);
+			header.set_size(0);
+			header.set_mode(0o777);
+			builder.append_link(&mut header, name, target).unwrap();
+		};
+		append_link("sym", "/etc/passwd", tar::EntryType::Symlink);
+		append_link("hard", "tool", tar::EntryType::Link);
+		let mut header = tar::Header::new_ustar();
+		header.set_entry_type(tar::EntryType::Regular);
+		header.set_size(6);
+		header.set_mode(0o755);
+		builder.append_data(&mut header, "tool", &b"binary"[..]).unwrap();
+		let (temp, result) = unpack(PkgFmt::Tar, &builder.into_inner().unwrap(), SMALL);
+		result.unwrap();
+		let out = temp.path().join("out");
+		assert_eq!(fs::read(out.join("tool")).unwrap(), b"binary");
+		assert!(fs::symlink_metadata(out.join("sym")).is_err());
+		assert!(fs::symlink_metadata(out.join("hard")).is_err());
+		assert_eq!(written(&out), (1, 6));
+
+		// Zip symlinks (Unix S_IFLNK in external attributes) are never unpacked either.
+		let mut archive = zip(&[("sym", b"/etc/passwd"), ("tool", b"binary")]);
+		// Patch the first central-directory entry's version-made-by to Unix (3) and external
+		// attributes to S_IFLNK | 0o777.
+		let cd = archive
+			.windows(4)
+			.position(|w| w == 0x0201_4b50u32.to_le_bytes())
+			.unwrap();
+		archive[cd + 4..cd + 6].copy_from_slice(&((3u16 << 8) | 20).to_le_bytes());
+		archive[cd + 38..cd + 42].copy_from_slice(&(0o120_777u32 << 16).to_le_bytes());
+		let (temp, result) = unpack(PkgFmt::Zip, &archive, SMALL);
+		result.unwrap();
+		let out = temp.path().join("out");
+		assert_eq!(fs::read(out.join("tool")).unwrap(), b"binary");
+		assert!(fs::symlink_metadata(out.join("sym")).is_err());
+		assert_eq!(written(&out), (1, 6));
+	}
+
+	#[test]
+	fn zip_traversal_and_repeated_paths_are_errors() {
+		for path in ["../escape", "a/../../escape"] {
+			let (temp, result) = unpack(PkgFmt::Zip, &zip(&[(path, b"x")]), SMALL);
+			let error = format!("{:#}", result.unwrap_err());
+			assert!(error.contains("leaves the extraction directory"), "{error}");
+			assert_eq!(written(&temp.path().join("out")), (0, 0), "{path}");
+		}
+		let (_, result) = unpack(PkgFmt::Zip, &zip(&[("tool", b"1"), ("./tool", b"2")]), SMALL);
+		assert!(format!("{:#}", result.unwrap_err()).contains("archive repeats"));
+	}
 }

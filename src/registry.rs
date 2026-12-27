@@ -44,8 +44,13 @@ pub async fn manifest(client: &reqwest::Client, name: &str, version: &Version, s
 	let file = network::spool(response, stage, CRATE_BYTES)
 		.await
 		.with_context(|| format!("download {name}@{version}'s .crate"))?;
+	read_verified(file.path(), &release, name, version)
+}
+
+/// Verify the compressed bytes against the index before opening the gzip stream.
+fn read_verified(path: &Path, release: &Release, name: &str, version: &Version) -> Result<Manifest<Meta>> {
 	let mut digest = Sha256::new();
-	let mut reader = File::open(file.path())?;
+	let mut reader = File::open(path)?;
 	let mut buffer = vec![0; 64 << 10];
 	loop {
 		match reader.read(&mut buffer)? {
@@ -58,7 +63,7 @@ pub async fn manifest(client: &reqwest::Client, name: &str, version: &Version, s
 		"{name}@{version}'s .crate does not match crates.io's index"
 	);
 	read(
-		File::open(file.path())?,
+		File::open(path)?,
 		&format!("{}-{}", release.name, release.vers),
 		UNPACKED_BYTES,
 	)
@@ -190,6 +195,9 @@ impl AbstractFilesystem for Targets {
 }
 
 #[cfg(test)]
+mod checksum;
+
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::archive::tests::{gzip, tarball};
@@ -262,5 +270,20 @@ mod tests {
 		// A malformed row after the match still fails the whole file.
 		let truncated = format!("{index}\n{{\"name\":");
 		assert!(super::find(truncated.as_bytes(), &Version::new(1, 0, 1)).is_err());
+	}
+
+	#[test]
+	fn too_many_binary_target_files_are_refused() {
+		let toml = manifest("");
+		let names: Vec<String> = (0..TARGETS).map(|i| format!("fixture-1.0.0/src/bin/b{i}.rs")).collect();
+		let mut entries: Vec<(&str, &[u8])> = Vec::with_capacity(TARGETS + 1);
+		entries.push(("fixture-1.0.0/Cargo.toml", &toml));
+		entries.extend(names.iter().map(|name| (name.as_str(), &b""[..])));
+		let crate_file = gzip(&tarball(&entries));
+		let error = format!(
+			"{:#}",
+			read(&crate_file[..], "fixture-1.0.0", UNPACKED_BYTES).unwrap_err()
+		);
+		assert!(error.contains("more than 4096 binary target files"), "{error}");
 	}
 }

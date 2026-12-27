@@ -61,7 +61,11 @@ const DEADLINE: Duration = Duration::from_secs(120);
 
 /// Check every attestation GitHub publishes for `receipt`'s archive, returning how it was verified.
 pub async fn verify(receipt: &Receipt, subject: Subject<'_>, stage: &Path) -> Result<String> {
-	tokio::time::timeout(DEADLINE, attestations(receipt, subject, stage))
+	within_deadline(attestations(receipt, subject, stage)).await
+}
+
+async fn within_deadline(verification: impl Future<Output = Result<String>>) -> Result<String> {
+	tokio::time::timeout(DEADLINE, verification)
 		.await
 		.with_context(|| format!("verifying GitHub attestations took longer than {DEADLINE:?}"))?
 }
@@ -95,9 +99,7 @@ async fn attestations(receipt: &Receipt, subject: Subject<'_>, stage: &Path) -> 
 		let next = response.headers().get("link").map(|v| v.to_str()).transpose()?;
 		let next = next_page(next, &cursor)?;
 		let file = network::spool(response, stage, BUNDLE_BYTES).await?;
-		let page: Page = serde_json::from_reader(BufReader::new(File::open(file.path())?))?;
-		let Some(attestation) = page.attestations else {
-			ensure!(next.is_none(), "empty attestation page has a next page");
+		let Some(attestation) = read_page(BufReader::new(File::open(file.path())?), next.as_ref())? else {
 			break;
 		};
 		let bundle = match attestation.bundle {
@@ -148,6 +150,16 @@ async fn attestations(receipt: &Receipt, subject: Subject<'_>, stage: &Path) -> 
 	} else {
 		Ok("author release (no published attestation)".into())
 	}
+}
+
+/// Only a final page may end the walk without an attestation.
+fn read_page(reader: impl std::io::Read, next: Option<&Cursor>) -> Result<Option<Attestation>> {
+	let page: Page = serde_json::from_reader(reader)?;
+	ensure!(
+		page.attestations.is_some() || next.is_none(),
+		"empty attestation page has a next page"
+	);
+	Ok(page.attestations)
 }
 
 /// The attestation page at `cursor`, or none when GitHub has no attestation for the digest.
@@ -464,6 +476,9 @@ impl Artifact<'_> {
 
 #[cfg(test)]
 mod differential;
+
+#[cfg(test)]
+mod verification;
 
 #[cfg(test)]
 mod tests {
