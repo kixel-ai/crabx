@@ -26,6 +26,9 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
+    ignore:
+      # Pipeline releases update this pin together with src/binaries.yml and pipeline/README.md.
+      - dependency-name: "kixel-ai/crabx/.github/workflows/crabx.yml"
     groups:
       github-actions:
         patterns:
