@@ -242,7 +242,7 @@ class Pipeline(unittest.TestCase):
             manifest, lib = self.workspace(tmp), self.zig_lib(tmp)
             linux = self.notices(manifest, "x86_64-unknown-linux-gnu", lib)
             windows = self.notices(manifest, "x86_64-pc-windows-msvc", lib)
-        packages = lambda text: re.findall(r"^=+\n(\S+) ", text, re.M)
+        packages = lambda text: re.findall(r"^=+\n(\S+)(?: \d+\.\d+\.\d+| standard library| C Library startup code)", text, re.M)
         # Every feature, the target's own dependencies, and never a build dependency, proc-macro, or what only a proc-macro uses.
         self.assertEqual(packages(linux), ["bare", "custom", "demo", "feat", "noticed", "plain", "vendors", "Rust", "GNU"])
         self.assertEqual(packages(windows), ["bare", "custom", "demo", "feat", "noticed", "plain", "vendors", "winonly", "Rust"])
